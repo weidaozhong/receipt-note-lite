@@ -1,0 +1,24 @@
+[package]
+name = "receipt-note-lite"
+version = "0.1.0"
+description = "超轻量 Windows 复古桌面小票打印机便签"
+edition = "2021"
+rust-version = "1.77.2"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon", "image-png", "image-ico"] }
+tauri-plugin-autostart = "2"
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# NOTE: 以体积优先的发布配置，配合系统自带 WebView2，最终 exe 约 3~8 MB
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

@@ -1,0 +1,167 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { AppSettings, PersistedState, ReceiptItem } from '../types/receipt';
+import { isTauriRuntime, loadPersistedState, savePersistedState, subscribeStateUpdates } from '../utils/tauri-bridge';
+import { toggleChecklistLine } from '../utils/format';
+
+type StateUpdater = (prev: PersistedState) => PersistedState;
+
+export interface StackAnchor {
+  x: number;
+  y: number;
+}
+
+export interface ReceiptStoreActions {
+  addReceipt: (receipt: ReceiptItem) => Promise<void>;
+  updateReceipt: (id: string, patch: Partial<ReceiptItem>) => Promise<void>;
+  toggleLine: (id: string, lineIndex: number) => Promise<void>;
+  archiveReceipt: (id: string) => Promise<void>;
+  restoreReceipt: (id: string) => Promise<void>;
+  deleteReceipt: (id: string) => Promise<void>;
+  clearArchived: () => Promise<void>;
+  bringToFront: (id: string) => Promise<void>;
+  updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
+  toggleStack: (anchor: StackAnchor) => Promise<void>;
+}
+
+function patchReceipt(prev: PersistedState, id: string, patch: Partial<ReceiptItem>): PersistedState {
+  return {
+    ...prev,
+    receipts: prev.receipts.map((item) => (item.id === id ? { ...item, ...patch } : item)),
+  };
+}
+
+function getTopZIndex(receipts: ReceiptItem[]): number {
+  return receipts.reduce((max, item) => Math.max(max, item.zIndex), 0);
+}
+
+/**
+ * 小票与设置的全局状态仓库
+ * NOTE: Tauri 下多个窗口共享同一份 JSON 文件，每次修改都先读取磁盘最新值再应用，
+ * 并用串行队列保证本窗口内的写入顺序，避免旧快照覆盖其他窗口刚写入的内容
+ */
+export function useReceiptStore(): { state: PersistedState | null; actions: ReceiptStoreActions } {
+  const [state, setState] = useState<PersistedState | null>(null);
+  const stateRef = useRef<PersistedState | null>(null);
+  const queueRef = useRef<Promise<void>>(Promise.resolve());
+
+  const reload = useCallback(async () => {
+    const loaded = await loadPersistedState();
+    stateRef.current = loaded;
+    setState(loaded);
+  }, []);
+
+  useEffect(() => {
+    void reload();
+    let unsubscribe: (() => void) | null = null;
+    let disposed = false;
+    void subscribeStateUpdates(() => {
+      void reload();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unsubscribe = fn;
+    });
+    return () => {
+      disposed = true;
+      unsubscribe?.();
+    };
+  }, [reload]);
+
+  const commit = useCallback((updater: StateUpdater): Promise<void> => {
+    const task = queueRef.current.then(async () => {
+      const base = isTauriRuntime() || !stateRef.current ? await loadPersistedState() : stateRef.current;
+      const next = updater(base);
+      stateRef.current = next;
+      setState(next);
+      await savePersistedState(next);
+    });
+    // 某次写入失败不应卡死后续队列
+    queueRef.current = task.catch(() => undefined);
+    return task;
+  }, []);
+
+  const actions = useMemo<ReceiptStoreActions>(
+    () => ({
+      addReceipt: (receipt) =>
+        commit((prev) => ({
+          ...prev,
+          nextSerial: prev.nextSerial + 1,
+          receipts: [
+            ...prev.receipts,
+            { ...receipt, serialNumber: prev.nextSerial, zIndex: getTopZIndex(prev.receipts) + 1 },
+          ],
+        })),
+
+      updateReceipt: (id, patch) => commit((prev) => patchReceipt(prev, id, { ...patch, updatedAt: Date.now() })),
+
+      toggleLine: (id, lineIndex) =>
+        commit((prev) => {
+          const target = prev.receipts.find((item) => item.id === id);
+          if (!target) return prev;
+          return patchReceipt(prev, id, {
+            content: toggleChecklistLine(target.content, lineIndex),
+            updatedAt: Date.now(),
+          });
+        }),
+
+      archiveReceipt: (id) => commit((prev) => patchReceipt(prev, id, { archived: true, pinned: false })),
+
+      restoreReceipt: (id) =>
+        commit((prev) => patchReceipt(prev, id, { archived: false, zIndex: getTopZIndex(prev.receipts) + 1 })),
+
+      deleteReceipt: (id) => commit((prev) => ({ ...prev, receipts: prev.receipts.filter((item) => item.id !== id) })),
+
+      clearArchived: () => commit((prev) => ({ ...prev, receipts: prev.receipts.filter((item) => !item.archived) })),
+
+      bringToFront: (id) =>
+        commit((prev) => {
+          const top = getTopZIndex(prev.receipts);
+          const target = prev.receipts.find((item) => item.id === id);
+          // 已在最上层时不写盘，避免每次点击都触发多窗口同步
+          if (!target || target.zIndex === top) return prev;
+          return patchReceipt(prev, id, { zIndex: top + 1 });
+        }),
+
+      updateSettings: (patch) => commit((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } })),
+
+      toggleStack: (anchor) =>
+        commit((prev) => {
+          const stacking = !prev.settings.stackedMode;
+          const activeOrder = prev.receipts
+            .filter((item) => !item.archived)
+            .sort((a, b) => a.zIndex - b.zIndex)
+            .map((item) => item.id);
+
+          const receipts = prev.receipts.map((item) => {
+            const order = activeOrder.indexOf(item.id);
+            if (order < 0) return item;
+            if (stacking) {
+              return {
+                ...item,
+                homeX: item.x,
+                homeY: item.y,
+                homeTilt: item.tilt,
+                x: anchor.x + order * 6,
+                y: anchor.y + order * 8,
+                // 交替的小角度让一摞纸看起来是随手码齐的，而不是机器对齐
+                tilt: (order % 2 === 0 ? -1 : 1) * (0.6 + (order % 3) * 0.5),
+              };
+            }
+            return {
+              ...item,
+              x: item.homeX ?? item.x,
+              y: item.homeY ?? item.y,
+              tilt: item.homeTilt ?? item.tilt,
+              homeX: undefined,
+              homeY: undefined,
+              homeTilt: undefined,
+            };
+          });
+
+          return { ...prev, receipts, settings: { ...prev.settings, stackedMode: stacking } };
+        }),
+    }),
+    [commit],
+  );
+
+  return { state, actions };
+}

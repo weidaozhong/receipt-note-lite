@@ -1,0 +1,325 @@
+import { invoke } from '@tauri-apps/api/core';
+import { emit, listen } from '@tauri-apps/api/event';
+import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import type { GlobalShortcutId, PersistedState, ReceiptItem } from '../types/receipt';
+import { createInitialState } from '../constants/themes';
+
+const STORAGE_KEY = 'receipt-note-lite-state-v1';
+const STATE_EVENT = 'receipt-state-updated';
+const WINDOW_READY_EVENT = 'receipt-window-ready';
+
+export const RECEIPT_WINDOW_PREFIX = 'receipt-';
+/** 小票悬浮窗四周留白，用于容纳投影与倾斜，避免透明窗口裁掉阴影 */
+export const RECEIPT_WINDOW_PADDING = 18;
+
+export type WindowMode = 'desk' | 'printer' | 'receipt';
+
+export interface WindowContext {
+  mode: WindowMode;
+  receiptId: string | null;
+}
+
+/**
+ * 检测当前是否运行在 Tauri 2 桌面容器内
+ */
+export function isTauriRuntime(): boolean {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+}
+
+/**
+ * 解析当前窗口角色。
+ * NOTE: Tauri 中依据窗口 label 区分（main / receipt-<id>），不依赖 URL 查询参数，
+ * 规避 WebviewUrl 在 Windows 上拼接查询串的兼容性差异；
+ * 浏览器中支持 ?mode=printer / ?mode=receipt&id=xxx 便于预览单窗口形态。
+ */
+export function getWindowContext(): WindowContext {
+  if (isTauriRuntime()) {
+    const label = getCurrentWindow().label;
+    if (label.startsWith(RECEIPT_WINDOW_PREFIX)) {
+      return { mode: 'receipt', receiptId: label.slice(RECEIPT_WINDOW_PREFIX.length) };
+    }
+    return { mode: 'printer', receiptId: null };
+  }
+  const params = new URLSearchParams(window.location.search);
+  const mode = params.get('mode');
+  if (mode === 'receipt') {
+    return { mode: 'receipt', receiptId: params.get('id') };
+  }
+  if (mode === 'printer') {
+    return { mode: 'printer', receiptId: null };
+  }
+  return { mode: 'desk', receiptId: null };
+}
+
+/**
+ * 校验并兼容加载的持久化数据，防止损坏的 JSON 导致启动崩溃
+ */
+function sanitizePersistedState(raw: unknown): PersistedState {
+  const fallback = createInitialState();
+  if (!raw || typeof raw !== 'object') {
+    return fallback;
+  }
+  const candidate = raw as Partial<PersistedState>;
+  const receipts = Array.isArray(candidate.receipts)
+    ? candidate.receipts.filter(
+        (item): item is ReceiptItem =>
+          !!item && typeof item === 'object' && typeof item.id === 'string' && typeof item.content === 'string',
+      )
+    : fallback.receipts;
+  return {
+    version: 1,
+    nextSerial:
+      typeof candidate.nextSerial === 'number' && candidate.nextSerial > 0 ? candidate.nextSerial : fallback.nextSerial,
+    settings: {
+      ...fallback.settings,
+      ...(candidate.settings && typeof candidate.settings === 'object' ? candidate.settings : {}),
+    },
+    receipts,
+  };
+}
+
+/**
+ * 读取持久化数据（Tauri 走 Rust 侧 JSON 文件，浏览器降级为 localStorage）
+ */
+export async function loadPersistedState(): Promise<PersistedState> {
+  if (isTauriRuntime()) {
+    try {
+      const rawJson = await invoke<string | null>('load_state_json');
+      if (rawJson) {
+        return sanitizePersistedState(JSON.parse(rawJson));
+      }
+      const initial = createInitialState();
+      await invoke('save_state_json', { payload: JSON.stringify(initial) });
+      return initial;
+    } catch {
+      return createInitialState();
+    }
+  }
+
+  try {
+    const raw = window.localStorage.getItem(STORAGE_KEY);
+    return raw ? sanitizePersistedState(JSON.parse(raw)) : createInitialState();
+  } catch {
+    return createInitialState();
+  }
+}
+
+/**
+ * 写入持久化数据，并在 Tauri 多窗口之间广播同步事件
+ */
+export async function savePersistedState(state: PersistedState): Promise<void> {
+  const serialized = JSON.stringify(state);
+
+  if (isTauriRuntime()) {
+    try {
+      await invoke('save_state_json', { payload: serialized });
+      await emit(STATE_EVENT, { source: getCurrentWindow().label });
+    } catch {
+      // 窗口关闭竞态下的瞬时失败可忽略，下次写入会覆盖
+    }
+    return;
+  }
+
+  try {
+    window.localStorage.setItem(STORAGE_KEY, serialized);
+  } catch {
+    // 存储配额不足时静默降级
+  }
+}
+
+/**
+ * 订阅其他窗口写入的状态变更（忽略本窗口自身发出的事件）
+ */
+export async function subscribeStateUpdates(onUpdate: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key === STORAGE_KEY) onUpdate();
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }
+
+  const selfLabel = getCurrentWindow().label;
+  try {
+    return await listen<{ source?: string }>(STATE_EVENT, (event) => {
+      if (event.payload?.source !== selfLabel) onUpdate();
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * 让打印机窗口持有的小票集合与桌面悬浮窗一一对应：缺的打开，多余的关闭
+ */
+export async function syncReceiptWindows(activeReceipts: ReceiptItem[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    for (const receipt of activeReceipts) {
+      await invoke('open_receipt_window', {
+        id: receipt.id,
+        x: Math.round(receipt.x),
+        y: Math.round(receipt.y),
+        pinned: receipt.pinned,
+      });
+    }
+    await invoke('close_orphan_receipt_windows', { activeIds: activeReceipts.map((item) => item.id) });
+  } catch {
+    // 单个窗口创建失败不阻断其他窗口
+  }
+}
+
+/**
+ * 小票窗口完成首帧渲染后通知打印机，打印机才收回机内纸条，实现无缝交接
+ */
+export async function announceReceiptWindowReady(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await emit(WINDOW_READY_EVENT, { id });
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 等待指定小票窗口就绪，超时兜底，避免机内纸条一直挂着
+ */
+export function waitForReceiptWindowReady(id: string, timeoutMs: number): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let unlisten: (() => void) | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(fallbackTimer);
+      unlisten?.();
+      resolve();
+    };
+    const fallbackTimer = window.setTimeout(finish, timeoutMs);
+    listen<{ id?: string }>(WINDOW_READY_EVENT, (event) => {
+      if (event.payload?.id === id) finish();
+    })
+      .then((fn) => {
+        if (settled) fn();
+        else unlisten = fn;
+      })
+      .catch(finish);
+  });
+}
+
+/**
+ * 按内容实际尺寸调整当前透明窗口，避免透明空白区域挡住桌面点击
+ */
+export async function resizeCurrentWindow(width: number, height: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().setSize(new LogicalSize(Math.max(80, width), Math.max(60, height)));
+  } catch {
+    // 忽略
+  }
+}
+
+export async function showCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().show();
+  } catch {
+    // 忽略
+  }
+}
+
+export async function hideCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().hide();
+  } catch {
+    // 忽略
+  }
+}
+
+export async function setCurrentWindowPinned(pinned: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().setAlwaysOnTop(pinned);
+  } catch {
+    // 忽略
+  }
+}
+
+export async function startCurrentWindowDrag(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().startDragging();
+  } catch {
+    // 忽略
+  }
+}
+
+export async function setCurrentWindowPosition(x: number, y: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().setPosition(new LogicalPosition(Math.round(x), Math.round(y)));
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 读取当前窗口的逻辑坐标与尺寸（已按 DPI 缩放换算）
+ */
+export async function getCurrentWindowBounds(): Promise<{ x: number; y: number; width: number; height: number } | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    const win = getCurrentWindow();
+    const [position, size, scaleFactor] = await Promise.all([win.outerPosition(), win.outerSize(), win.scaleFactor()]);
+    return {
+      x: position.x / scaleFactor,
+      y: position.y / scaleFactor,
+      width: size.width / scaleFactor,
+      height: size.height / scaleFactor,
+    };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * 监听当前窗口被拖动后的新位置（逻辑坐标）
+ */
+export async function onCurrentWindowMoved(handler: (x: number, y: number) => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    const win = getCurrentWindow();
+    const scaleFactor = await win.scaleFactor();
+    return await win.onMoved(({ payload }) => {
+      handler(payload.x / scaleFactor, payload.y / scaleFactor);
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * 同步 Windows 开机自动启动状态（浏览器预览下静默忽略）
+ */
+export async function syncAutostart(enabled: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('set_autostart_enabled', { enabled });
+  } catch {
+    // 忽略权限或系统受限时的失败
+  }
+}
+
+/**
+ * 同步 Windows 全局呼出快捷键（传 off 时取消注册）
+ */
+export async function syncGlobalShortcut(shortcut: GlobalShortcutId): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('set_global_shortcut', { shortcut });
+  } catch {
+    // 快捷键被系统或其他软件占用时静默忽略，不中断使用
+  }
+}

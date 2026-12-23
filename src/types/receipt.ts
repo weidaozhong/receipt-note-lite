@@ -1,0 +1,103 @@
+/**
+ * 便签小票与打印机核心类型定义
+ */
+
+export type PrinterColorId = 'cream' | 'matcha' | 'persimmon' | 'mist' | 'sakura' | 'obsidian';
+
+export type PaperColorId = 'thermal' | 'vintage' | 'blush' | 'mint' | 'kraft';
+
+export type FontFamilyId = 'mono' | 'serif' | 'sans';
+
+export type TextSizeId = 'sm' | 'md' | 'lg';
+
+export type ReceiptWidthId = 'narrow' | 'standard' | 'wide';
+
+export type ListFormatId = 'plain' | 'checklist' | 'bullet' | 'dash' | 'numbered';
+
+export type AccentStyleId =
+  | 'none'
+  | 'tape-grid'
+  | 'tape-kraft'
+  | 'tape-mint'
+  | 'sticker-star'
+  | 'sticker-coffee'
+  | 'sticker-cat'
+  | 'sticker-clover';
+
+export type LanguageId = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
+
+export type ScaleId = 0.8 | 0.9 | 1 | 1.1;
+
+export type GlobalShortcutId = 'Alt+Shift+N' | 'Ctrl+Alt+N' | 'off';
+
+export interface ReceiptItem {
+  /** 唯一标识 */
+  id: string;
+  /** 票据编号，用于显示与生成条形码 */
+  serialNumber: number;
+  /** 可选标题 */
+  title: string;
+  /** 正文内容（按换行拆行） */
+  content: string;
+  /** 列表排版格式 */
+  format: ListFormatId;
+  /** 创建时间戳（毫秒） */
+  createdAt: number;
+  /** 最近修改时间戳（毫秒） */
+  updatedAt: number;
+  /** 纸张颜色 */
+  paperColor: PaperColorId;
+  /** 字体风格 */
+  fontFamily: FontFamilyId;
+  /** 字号档位 */
+  textSize: TextSizeId;
+  /** 小票宽度档位 */
+  width: ReceiptWidthId;
+  /** 顶部的胶带或贴纸装饰 */
+  accent: AccentStyleId;
+  /** 是否显示日期时间 */
+  showDateTime: boolean;
+  /** 是否显示底部条形码 */
+  showBarcode: boolean;
+  /** 是否置顶显示在其他窗口上方 */
+  pinned: boolean;
+  /** 是否已归档 */
+  archived: boolean;
+  /** 桌面位置 X 坐标 */
+  x: number;
+  /** 桌面位置 Y 坐标 */
+  y: number;
+  /** 纸条微倾角，模拟手贴桌面的自然质感 */
+  tilt: number;
+  /** 层叠顺序 */
+  zIndex: number;
+  /** 堆叠整理前的原始位置与倾角，展开时据此还原 */
+  homeX?: number;
+  homeY?: number;
+  homeTilt?: number;
+}
+
+export interface AppSettings {
+  printerColor: PrinterColorId;
+  paperColor: PaperColorId;
+  fontFamily: FontFamilyId;
+  textSize: TextSizeId;
+  receiptWidth: ReceiptWidthId;
+  accent: AccentStyleId;
+  showDateTime: boolean;
+  showBarcode: boolean;
+  soundEnabled: boolean;
+  language: LanguageId;
+  scale: ScaleId;
+  printerPinned: boolean;
+  stackedMode: boolean;
+  autostart: boolean;
+  globalShortcut: GlobalShortcutId;
+}
+
+export interface PersistedState {
+  version: number;
+  nextSerial: number;
+  settings: AppSettings;
+  receipts: ReceiptItem[];
+}
