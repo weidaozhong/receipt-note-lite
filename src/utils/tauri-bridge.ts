@@ -2,8 +2,9 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { GlobalShortcutId, PersistedState, ReceiptItem } from '../types/receipt';
+import type { PersistedState, ReceiptItem, ShortcutMap } from '../types/receipt';
 import { createInitialState } from '../constants/themes';
+import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 const STORAGE_KEY = 'receipt-note-lite-state-v1';
 const STATE_EVENT = 'receipt-state-updated';
@@ -67,13 +68,37 @@ function sanitizePersistedState(raw: unknown): PersistedState {
           !!item && typeof item === 'object' && typeof item.id === 'string' && typeof item.content === 'string',
       )
     : fallback.receipts;
+  const rawSettings = (candidate.settings && typeof candidate.settings === 'object' ? candidate.settings : {}) as Record<string, unknown>;
+  const rawShortcuts = (rawSettings.shortcuts && typeof rawSettings.shortcuts === 'object' ? rawSettings.shortcuts : {}) as Partial<ShortcutMap>;
+  // 兼容旧版单一 globalShortcut 字段，升级后自动迁移到新的多快捷键映射
+  const legacyToggle =
+    typeof rawSettings.globalShortcut === 'string'
+      ? rawSettings.globalShortcut === 'off'
+        ? ''
+        : rawSettings.globalShortcut
+      : undefined;
+
+  const shortcuts: ShortcutMap = {
+    togglePrinter:
+      typeof rawShortcuts.togglePrinter === 'string'
+        ? rawShortcuts.togglePrinter
+        : legacyToggle ?? DEFAULT_SHORTCUTS.togglePrinter,
+    toggleAllNotes:
+      typeof rawShortcuts.toggleAllNotes === 'string' ? rawShortcuts.toggleAllNotes : DEFAULT_SHORTCUTS.toggleAllNotes,
+    printOrTear:
+      typeof rawShortcuts.printOrTear === 'string' ? rawShortcuts.printOrTear : DEFAULT_SHORTCUTS.printOrTear,
+    toggleStack:
+      typeof rawShortcuts.toggleStack === 'string' ? rawShortcuts.toggleStack : DEFAULT_SHORTCUTS.toggleStack,
+  };
+
   return {
     version: 1,
     nextSerial:
       typeof candidate.nextSerial === 'number' && candidate.nextSerial > 0 ? candidate.nextSerial : fallback.nextSerial,
     settings: {
       ...fallback.settings,
-      ...(candidate.settings && typeof candidate.settings === 'object' ? candidate.settings : {}),
+      ...rawSettings,
+      shortcuts,
     },
     receipts,
   };
@@ -301,25 +326,56 @@ export async function onCurrentWindowMoved(handler: (x: number, y: number) => vo
 }
 
 /**
- * 同步 Windows 开机自动启动状态（浏览器预览下静默忽略）
+ * 读取 Windows 当前真实的开机自启状态（浏览器预览下返回 null）
  */
-export async function syncAutostart(enabled: boolean): Promise<void> {
-  if (!isTauriRuntime()) return;
+export async function getAutostartEnabled(): Promise<boolean | null> {
+  if (!isTauriRuntime()) return null;
   try {
-    await invoke('set_autostart_enabled', { enabled });
+    return await invoke<boolean>('get_autostart_enabled');
   } catch {
-    // 忽略权限或系统受限时的失败
+    return null;
   }
 }
 
 /**
- * 同步 Windows 全局呼出快捷键（传 off 时取消注册）
+ * 同步 Windows 开机自动启动状态（返回是否成功）
  */
-export async function syncGlobalShortcut(shortcut: GlobalShortcutId): Promise<void> {
+export async function syncAutostart(enabled: boolean): Promise<boolean> {
+  if (!isTauriRuntime()) return true;
+  try {
+    await invoke('set_autostart_enabled', { enabled });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 录入快捷键期间临时暂停全局快捷键，防止按下当前全局键时把窗口隐藏
+ */
+export async function pauseGlobalShortcuts(): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke('set_global_shortcut', { shortcut });
+    await invoke('pause_global_shortcuts');
   } catch {
-    // 快捷键被系统或其他软件占用时静默忽略，不中断使用
+    // 忽略
+  }
+}
+
+/**
+ * 同步 Windows 全局快捷键（呼出打印机 + 一键隐藏/恢复全部小票）
+ */
+export async function syncGlobalShortcuts(
+  shortcuts: Pick<ShortcutMap, 'togglePrinter' | 'toggleAllNotes'>,
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauriRuntime()) return { ok: true };
+  try {
+    await invoke('sync_global_shortcuts', {
+      togglePrinter: shortcuts.togglePrinter,
+      toggleAllNotes: shortcuts.toggleAllNotes,
+    });
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: typeof err === 'string' ? err : String(err) };
   }
 }

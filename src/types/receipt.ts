@@ -28,7 +28,9 @@ export type LanguageId = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
 
 export type ScaleId = 0.8 | 0.9 | 1 | 1.1;
 
-export type GlobalShortcutId = 'Alt+Shift+N' | 'Ctrl+Alt+N' | 'off';
+export type ShortcutActionId = 'togglePrinter' | 'toggleAllNotes' | 'printOrTear' | 'toggleStack';
+
+export type ShortcutMap = Record<ShortcutActionId, string>;
 
 export interface ReceiptItem {
   /** 唯一标识 */
@@ -92,7 +94,7 @@ export interface AppSettings {
   printerPinned: boolean;
   stackedMode: boolean;
   autostart: boolean;
-  globalShortcut: GlobalShortcutId;
+  shortcuts: ShortcutMap;
 }
 
 export interface PersistedState {

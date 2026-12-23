@@ -1,4 +1,11 @@
-import type { LanguageId, ListFormatId, PrinterColorId, PaperColorId, AccentStyleId } from '../types/receipt';
+import type {
+  AccentStyleId,
+  LanguageId,
+  ListFormatId,
+  PaperColorId,
+  PrinterColorId,
+  ShortcutActionId,
+} from '../types/receipt';
 
 export interface I18nStrings {
   appName: string;
@@ -50,8 +57,15 @@ export interface I18nStrings {
     showBarcode: string;
     sound: string;
     autostart: string;
-    globalShortcut: string;
-    shortcutOff: string;
+    shortcutsTitle: string;
+    shortcutReset: string;
+    shortcutRecording: string;
+    shortcutUnset: string;
+    shortcutClear: string;
+    shortcutConflict: string;
+    shortcutSystemError: string;
+    shortcutGlobalBadge: string;
+    shortcutActions: Record<ShortcutActionId, string>;
     language: string;
     scale: string;
     fonts: { mono: string; serif: string; sans: string };
@@ -125,8 +139,20 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: '显示底部条形码',
       sound: '打印与撕纸音效',
       autostart: '开机自动启动',
-      globalShortcut: '全局呼出快捷键',
-      shortcutOff: '关闭',
+      shortcutsTitle: '快捷键（点击可直接改键）',
+      shortcutReset: '恢复默认',
+      shortcutRecording: '按下组合键…',
+      shortcutUnset: '未设置',
+      shortcutClear: '清除快捷键',
+      shortcutConflict: '该快捷键已被其他操作使用',
+      shortcutSystemError: '系统注册失败，可能已被其他程序占用',
+      shortcutGlobalBadge: '全局',
+      shortcutActions: {
+        togglePrinter: '呼出 / 隐藏打印机',
+        toggleAllNotes: '隐藏 / 显示小票',
+        printOrTear: '打印小票 / 键盘撕下',
+        toggleStack: '堆叠 / 展开小票',
+      },
       language: '界面语言',
       scale: '机身显示缩放',
       fonts: { mono: '等宽小票', serif: '复古衬线', sans: '无衬线体' },
@@ -220,8 +246,20 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: '顯示底部條碼',
       sound: '列印與撕紙音效',
       autostart: '開機自動啟動',
-      globalShortcut: '全域呼出快速鍵',
-      shortcutOff: '關閉',
+      shortcutsTitle: '快速鍵（點擊可直接修改）',
+      shortcutReset: '恢復預設',
+      shortcutRecording: '按下組合鍵…',
+      shortcutUnset: '未設定',
+      shortcutClear: '清除快速鍵',
+      shortcutConflict: '該快速鍵已被其他操作使用',
+      shortcutSystemError: '系統註冊失敗，可能已被其他程式佔用',
+      shortcutGlobalBadge: '全域',
+      shortcutActions: {
+        togglePrinter: '呼出 / 隱藏印表機',
+        toggleAllNotes: '隱藏 / 顯示小票',
+        printOrTear: '列印小票 / 鍵盤撕下',
+        toggleStack: '堆疊 / 展開小票',
+      },
       language: '介面語言',
       scale: '機身顯示縮放',
       fonts: { mono: '等寬小票', serif: '復古襯線', sans: '無襯線體' },
@@ -315,8 +353,20 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: 'Show bottom barcode',
       sound: 'Printer & tear sounds',
       autostart: 'Launch at startup',
-      globalShortcut: 'Global shortcut',
-      shortcutOff: 'Off',
+      shortcutsTitle: 'Shortcuts (click to rebind)',
+      shortcutReset: 'Reset',
+      shortcutRecording: 'Press keys…',
+      shortcutUnset: 'Not set',
+      shortcutClear: 'Clear shortcut',
+      shortcutConflict: 'Already assigned to another action',
+      shortcutSystemError: 'Failed to register (may be used by another app)',
+      shortcutGlobalBadge: 'Global',
+      shortcutActions: {
+        togglePrinter: 'Show / hide printer',
+        toggleAllNotes: 'Hide / show all notes',
+        printOrTear: 'Print / tear receipt',
+        toggleStack: 'Stack / spread notes',
+      },
       language: 'Language',
       scale: 'Printer Scale',
       fonts: { mono: 'Thermal Mono', serif: 'Vintage Serif', sans: 'Clean Sans' },
@@ -410,8 +460,20 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: 'バーコードを印字する',
       sound: '印刷・切り取り音',
       autostart: 'ログイン時に自動起動',
-      globalShortcut: '呼び出しショートカット',
-      shortcutOff: 'オフ',
+      shortcutsTitle: 'ショートカット（クリックで変更）',
+      shortcutReset: 'リセット',
+      shortcutRecording: 'キーを入力…',
+      shortcutUnset: '未設定',
+      shortcutClear: '解除',
+      shortcutConflict: '他の操作と重複しています',
+      shortcutSystemError: '登録できませんでした（他アプリと競合）',
+      shortcutGlobalBadge: '全体',
+      shortcutActions: {
+        togglePrinter: '本体を表示 / 非表示',
+        toggleAllNotes: 'メモをすべて隠す / 戻す',
+        printOrTear: '印刷 / 切り取り',
+        toggleStack: 'まとめる / 広げる',
+      },
       language: '言語',
       scale: '本体サイズ倍率',
       fonts: { mono: '等幅レシート', serif: 'レトロ明朝', sans: 'ゴシック' },

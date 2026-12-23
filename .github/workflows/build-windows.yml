@@ -1,6 +1,6 @@
 name: Build Windows
 
-# 推送 v* 标签时自动发布 Release；也可在 Actions 页面手动运行，只生成可下载的构建产物
+# 推送 v* 标签时自动发布 Release（附带安装版与单文件便携版）；也可在 Actions 页面手动运行
 on:
   push:
     tags:
@@ -42,9 +42,20 @@ jobs:
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Receipt Note Lite ${{ github.ref_name }}'
-          releaseBody: 'Windows x64 安装包（NSIS）。依赖系统自带的 Microsoft Edge WebView2，Windows 10/11 通常已内置。'
+          releaseBody: 'Windows 10 / 11 轻量安装包与单文件便携版。直接调用系统自带 WebView2 运行时，完全离线本地保存。'
           releaseDraft: false
           prerelease: false
+
+      - name: Attach portable exe to release
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $portable = "Receipt-Note-Lite-$tag-portable.exe"
+          Copy-Item "src-tauri/target/release/receipt-note-lite.exe" $portable
+          gh release upload $tag $portable --clobber
 
       - name: Build installer (manual run)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

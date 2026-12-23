@@ -4,6 +4,7 @@ import type { AppSettings, ListFormatId } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, TEXT_SIZE_PX } from '../constants/themes';
 import { formatReceiptDateTime, formatSerialNumber, generateBarcodeBars, getLinePrefix } from '../utils/format';
+import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
 import { FormatPicker } from './FormatPicker';
 import { CutterBar } from './CutterBar';
 import { ReceiptAccent } from './ReceiptAccent';
@@ -219,7 +220,7 @@ export function Printer(props: PrinterProps) {
               }}
               onChange={(event) => props.onContentChange(event.target.value)}
               onKeyDown={(event) => {
-                if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                if (matchesShortcut(event.nativeEvent, settings.shortcuts.printOrTear)) {
                   event.preventDefault();
                   if (canPrint) {
                     props.onPrint();
@@ -256,7 +257,9 @@ export function Printer(props: PrinterProps) {
               {t.retractPaper}
             </button>
           ) : (
-            <span className="printer__hint">{t.shortcutHint}</span>
+            <span className="printer__hint">
+              {settings.shortcuts.printOrTear ? `${formatShortcutDisplay(settings.shortcuts.printOrTear)} ${t.printButton}` : t.shortcutHint}
+            </span>
           )}
         </div>
         <button type="button" className={`print-btn ${phase === 'feeding' ? 'is-busy' : ''}`} onClick={props.onPrint} disabled={!canPrint}>

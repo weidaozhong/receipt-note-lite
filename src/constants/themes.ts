@@ -10,6 +10,7 @@ import type {
   ScaleId,
   TextSizeId,
 } from '../types/receipt';
+import { DEFAULT_SHORTCUTS } from '../utils/shortcuts';
 
 export interface PrinterThemeToken {
   id: PrinterColorId;
@@ -212,7 +213,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   printerPinned: false,
   stackedMode: false,
   autostart: false,
-  globalShortcut: 'Alt+Shift+N',
+  shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
 /**

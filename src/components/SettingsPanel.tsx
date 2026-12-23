@@ -3,21 +3,25 @@ import type {
   AccentStyleId,
   AppSettings,
   FontFamilyId,
-  GlobalShortcutId,
   LanguageId,
   PaperColorId,
   PrinterColorId,
   ReceiptWidthId,
+  ShortcutMap,
   TextSizeId,
 } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { ACCENT_OPTIONS, PAPER_THEMES, PRINTER_THEMES, SCALE_OPTIONS } from '../constants/themes';
 import { AccentOptionIcon } from './ReceiptAccent';
+import { ShortcutEditor } from './ShortcutEditor';
 
 interface SettingsPanelProps {
   t: I18nStrings;
   settings: AppSettings;
+  shortcutError: string | null;
   onChange: (patch: Partial<AppSettings>) => void;
+  onShortcutsChange: (next: ShortcutMap) => void;
+  onRestoreGlobalShortcuts: () => void;
 }
 
 const PRINTER_ORDER: PrinterColorId[] = ['cream', 'matcha', 'persimmon', 'mist', 'sakura', 'obsidian'];
@@ -80,7 +84,14 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 /**
  * 机身与纸张自定义面板：所有修改均实时同步到左侧打印机纸槽与出纸预览
  */
-export function SettingsPanel({ t, settings, onChange }: SettingsPanelProps) {
+export function SettingsPanel({
+  t,
+  settings,
+  shortcutError,
+  onChange,
+  onShortcutsChange,
+  onRestoreGlobalShortcuts,
+}: SettingsPanelProps) {
   const s = t.settings;
 
   return (
@@ -163,17 +174,13 @@ export function SettingsPanel({ t, settings, onChange }: SettingsPanelProps) {
         </div>
       </Field>
 
-      <Field label={s.globalShortcut}>
-        <Segmented<GlobalShortcutId>
-          value={settings.globalShortcut}
-          options={[
-            { id: 'Alt+Shift+N', label: 'Alt+Shift+N' },
-            { id: 'Ctrl+Alt+N', label: 'Ctrl+Alt+N' },
-            { id: 'off', label: s.shortcutOff },
-          ]}
-          onChange={(globalShortcut) => onChange({ globalShortcut })}
-        />
-      </Field>
+      <ShortcutEditor
+        t={t}
+        shortcuts={settings.shortcuts}
+        systemError={shortcutError}
+        onChange={onShortcutsChange}
+        onRestoreGlobal={onRestoreGlobalShortcuts}
+      />
 
       <Field label={s.language}>
         <Segmented value={settings.language} options={LANGUAGE_OPTIONS} onChange={(language) => onChange({ language })} />

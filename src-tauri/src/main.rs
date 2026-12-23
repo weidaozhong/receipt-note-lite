@@ -3,6 +3,7 @@
 
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
@@ -15,9 +16,12 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const STATE_FILE_NAME: &str = "receipt-state.json";
 const RECEIPT_WINDOW_PREFIX: &str = "receipt-";
 const MAIN_WINDOW_LABEL: &str = "main";
-const DEFAULT_GLOBAL_SHORTCUT: &str = "Alt+Shift+N";
+const DEFAULT_TOGGLE_PRINTER: &str = "Alt+Shift+N";
+const DEFAULT_TOGGLE_ALL_NOTES: &str = "Alt+Shift+H";
 /// 单份状态文件上限，防止异常数据把磁盘写满
 const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
+
+static ALL_NOTES_HIDDEN: AtomicBool = AtomicBool::new(false);
 
 /// 状态文件位于系统分配的应用数据目录（%APPDATA%\com.receiptnote.lite）
 fn state_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -35,22 +39,45 @@ fn is_valid_receipt_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// 从本地持久化文件中读取上次保存的全局快捷键配置
-fn read_saved_shortcut(app: &AppHandle) -> String {
+/// 从本地持久化文件中读取上次保存的两个全局快捷键（兼容旧版单一 globalShortcut 字段）
+fn read_saved_global_shortcuts(app: &AppHandle) -> (String, String) {
+    let defaults = (
+        DEFAULT_TOGGLE_PRINTER.to_string(),
+        DEFAULT_TOGGLE_ALL_NOTES.to_string(),
+    );
     let Ok(path) = state_file_path(app) else {
-        return DEFAULT_GLOBAL_SHORTCUT.to_string();
+        return defaults;
     };
     let Ok(raw) = fs::read_to_string(path) else {
-        return DEFAULT_GLOBAL_SHORTCUT.to_string();
+        return defaults;
     };
     let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
-        return DEFAULT_GLOBAL_SHORTCUT.to_string();
+        return defaults;
     };
-    json.get("settings")
-        .and_then(|s| s.get("globalShortcut"))
+    let Some(settings) = json.get("settings") else {
+        return defaults;
+    };
+
+    let legacy_toggle = settings
+        .get("globalShortcut")
         .and_then(|v| v.as_str())
-        .map(ToOwned::to_owned)
-        .unwrap_or_else(|| DEFAULT_GLOBAL_SHORTCUT.to_string())
+        .map(|s| if s.eq_ignore_ascii_case("off") { "" } else { s });
+
+    let shortcuts = settings.get("shortcuts");
+    let toggle_printer = shortcuts
+        .and_then(|s| s.get("togglePrinter"))
+        .and_then(|v| v.as_str())
+        .or(legacy_toggle)
+        .unwrap_or(DEFAULT_TOGGLE_PRINTER)
+        .to_string();
+
+    let toggle_all_notes = shortcuts
+        .and_then(|s| s.get("toggleAllNotes"))
+        .and_then(|v| v.as_str())
+        .unwrap_or(DEFAULT_TOGGLE_ALL_NOTES)
+        .to_string();
+
+    (toggle_printer, toggle_all_notes)
 }
 
 fn toggle_main_window(app: &AppHandle) {
@@ -67,20 +94,68 @@ fn toggle_main_window(app: &AppHandle) {
     }
 }
 
-fn apply_global_shortcut(app: &AppHandle, shortcut: &str) -> Result<(), String> {
+fn set_all_receipt_windows_visible(app: &AppHandle, visible: bool) {
+    ALL_NOTES_HIDDEN.store(!visible, Ordering::Relaxed);
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(RECEIPT_WINDOW_PREFIX) {
+            if visible {
+                let _ = window.show();
+            } else {
+                let _ = window.hide();
+            }
+        }
+    }
+}
+
+fn toggle_all_receipt_windows(app: &AppHandle) {
+    let currently_hidden = ALL_NOTES_HIDDEN.load(Ordering::Relaxed);
+    set_all_receipt_windows_visible(app, currently_hidden);
+}
+
+fn apply_global_shortcuts(
+    app: &AppHandle,
+    toggle_printer: &str,
+    toggle_all_notes: &str,
+) -> Result<(), String> {
     let manager = app.global_shortcut();
     let _ = manager.unregister_all();
-    if shortcut.is_empty() || shortcut.eq_ignore_ascii_case("off") {
-        return Ok(());
-    }
-    let parsed: Shortcut = shortcut.parse().map_err(|e| format!("{e:?}"))?;
-    manager
-        .on_shortcut(parsed, |app_handle, _shortcut, event| {
-            if event.state == ShortcutState::Pressed {
-                toggle_main_window(app_handle);
+    let mut errors: Vec<String> = Vec::new();
+
+    if !toggle_printer.trim().is_empty() && !toggle_printer.eq_ignore_ascii_case("off") {
+        match toggle_printer.trim().parse::<Shortcut>() {
+            Ok(parsed) => {
+                if let Err(err) = manager.on_shortcut(parsed, |app_handle, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle_main_window(app_handle);
+                    }
+                }) {
+                    errors.push(err.to_string());
+                }
             }
-        })
-        .map_err(|e| e.to_string())
+            Err(err) => errors.push(format!("{err:?}")),
+        }
+    }
+
+    if !toggle_all_notes.trim().is_empty() && !toggle_all_notes.eq_ignore_ascii_case("off") {
+        match toggle_all_notes.trim().parse::<Shortcut>() {
+            Ok(parsed) => {
+                if let Err(err) = manager.on_shortcut(parsed, |app_handle, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        toggle_all_receipt_windows(app_handle);
+                    }
+                }) {
+                    errors.push(err.to_string());
+                }
+            }
+            Err(err) => errors.push(format!("{err:?}")),
+        }
+    }
+
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 #[tauri::command]
@@ -152,6 +227,11 @@ fn close_orphan_receipt_windows(app: AppHandle, active_ids: Vec<String>) -> Resu
 }
 
 #[tauri::command]
+fn get_autostart_enabled(app: AppHandle) -> Result<bool, String> {
+    app.autolaunch().is_enabled().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
     let autolaunch = app.autolaunch();
     if enabled {
@@ -162,8 +242,19 @@ fn set_autostart_enabled(app: AppHandle, enabled: bool) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn set_global_shortcut(app: AppHandle, shortcut: String) -> Result<(), String> {
-    apply_global_shortcut(&app, &shortcut)
+fn pause_global_shortcuts(app: AppHandle) -> Result<(), String> {
+    app.global_shortcut()
+        .unregister_all()
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn sync_global_shortcuts(
+    app: AppHandle,
+    toggle_printer: String,
+    toggle_all_notes: String,
+) -> Result<(), String> {
+    apply_global_shortcuts(&app, &toggle_printer, &toggle_all_notes)
 }
 
 fn show_main_window(app: &AppHandle) {
@@ -171,18 +262,6 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.show();
         let _ = window.unminimize();
         let _ = window.set_focus();
-    }
-}
-
-fn set_all_receipt_windows_visible(app: &AppHandle, visible: bool) {
-    for (label, window) in app.webview_windows() {
-        if label.starts_with(RECEIPT_WINDOW_PREFIX) {
-            if visible {
-                let _ = window.show();
-            } else {
-                let _ = window.hide();
-            }
-        }
     }
 }
 
@@ -203,8 +282,10 @@ fn main() {
             save_state_json,
             open_receipt_window,
             close_orphan_receipt_windows,
+            get_autostart_enabled,
             set_autostart_enabled,
-            set_global_shortcut
+            pause_global_shortcuts,
+            sync_global_shortcuts
         ])
         .on_window_event(|window, event| {
             // 关闭打印机只是收起到托盘，桌面上的小票继续保留
@@ -216,9 +297,9 @@ fn main() {
             }
         })
         .setup(|app| {
-            // 启动时按用户配置注册全局快捷键，被占用时不阻断启动
-            let saved_shortcut = read_saved_shortcut(app.handle());
-            let _ = apply_global_shortcut(app.handle(), &saved_shortcut);
+            // 启动时按用户上次保存的配置自动注册全部全局快捷键，冲突时不阻断启动
+            let (toggle_printer, toggle_all_notes) = read_saved_global_shortcuts(app.handle());
+            let _ = apply_global_shortcuts(app.handle(), &toggle_printer, &toggle_all_notes);
 
             let show_item = MenuItemBuilder::with_id("show", "显示打印机").build(app)?;
             let center_item = MenuItemBuilder::with_id("center", "重置打印机位置").build(app)?;

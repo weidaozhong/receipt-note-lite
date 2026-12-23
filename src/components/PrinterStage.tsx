@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { X } from 'lucide-react';
-import type { ListFormatId, PersistedState, ReceiptItem } from '../types/receipt';
+import type { ListFormatId, PersistedState, ReceiptItem, ShortcutMap } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { PRINTER_THEMES } from '../constants/themes';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { useDragIntent } from '../hooks/use-drag-intent';
 import { playClickSound, playPaperTearSound, playPrintFeedSound } from '../utils/sound';
-import { startCurrentWindowDrag, syncAutostart, syncGlobalShortcut } from '../utils/tauri-bridge';
+import { matchesShortcut } from '../utils/shortcuts';
+import { startCurrentWindowDrag, syncAutostart, syncGlobalShortcuts } from '../utils/tauri-bridge';
 import { Printer, type PrinterPanel, type PrintPhase } from './Printer';
 import { ReceiptPaper } from './ReceiptPaper';
 import { SettingsPanel } from './SettingsPanel';
@@ -76,6 +77,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
   const [format, setFormat] = useState<ListFormatId>('checklist');
   const [job, setJob] = useState<PrintJob | null>(null);
   const [panel, setPanel] = useState<PrinterPanel>(null);
+  const [shortcutError, setShortcutError] = useState<string | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
   const lastPanelTriggerRef = useRef<HTMLElement | null>(null);
   const jobRef = useRef<PrintJob | null>(null);
@@ -202,6 +204,55 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     return () => window.removeEventListener('keydown', handleKey);
   }, [panel, closePanel]);
 
+  // 监听自定义的机内快捷键（堆叠整理 / 键盘撕纸），避免在快捷键录入态时误触发
+  useEffect(() => {
+    const handleAppShortcut = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-shortcut-recorder]')) return;
+
+      if (matchesShortcut(event, settings.shortcuts.toggleStack)) {
+        event.preventDefault();
+        playClickSound(sound);
+        onToggleStack();
+        return;
+      }
+
+      if (
+        jobRef.current?.phase === 'ready' &&
+        !target?.closest('input, textarea') &&
+        matchesShortcut(event, settings.shortcuts.printOrTear)
+      ) {
+        event.preventDefault();
+        void tearCurrent();
+      }
+    };
+    window.addEventListener('keydown', handleAppShortcut);
+    return () => window.removeEventListener('keydown', handleAppShortcut);
+  }, [onToggleStack, settings.shortcuts.printOrTear, settings.shortcuts.toggleStack, sound, tearCurrent]);
+
+  const handleShortcutsChange = useCallback(
+    async (next: ShortcutMap) => {
+      playClickSound(sound);
+      setShortcutError(null);
+      await actions.updateSettings({ shortcuts: next });
+      const result = await syncGlobalShortcuts({
+        togglePrinter: next.togglePrinter,
+        toggleAllNotes: next.toggleAllNotes,
+      });
+      if (!result.ok) {
+        setShortcutError(t.settings.shortcutSystemError);
+      }
+    },
+    [actions, sound, t.settings.shortcutSystemError],
+  );
+
+  const handleRestoreGlobalShortcuts = useCallback(() => {
+    void syncGlobalShortcuts({
+      togglePrinter: settings.shortcuts.togglePrinter,
+      toggleAllNotes: settings.shortcuts.toggleAllNotes,
+    });
+  }, [settings.shortcuts.toggleAllNotes, settings.shortcuts.togglePrinter]);
+
   const brandDrag = useDragIntent({
     onDragStart: () => {
       if (isDesktopWindow) void startCurrentWindowDrag();
@@ -296,16 +347,22 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
             <SettingsPanel
               t={t}
               settings={settings}
+              shortcutError={shortcutError}
               onChange={(patch) => {
                 playClickSound(sound);
                 if (typeof patch.autostart === 'boolean') {
-                  void syncAutostart(patch.autostart);
-                }
-                if (patch.globalShortcut !== undefined) {
-                  void syncGlobalShortcut(patch.globalShortcut);
+                  const targetState = patch.autostart;
+                  void syncAutostart(targetState).then((ok) => {
+                    if (ok) {
+                      void actions.updateSettings({ autostart: targetState });
+                    }
+                  });
+                  return;
                 }
                 void actions.updateSettings(patch);
               }}
+              onShortcutsChange={(next) => void handleShortcutsChange(next)}
+              onRestoreGlobalShortcuts={handleRestoreGlobalShortcuts}
             />
           ) : (
             <ArchivePanel

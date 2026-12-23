@@ -6,6 +6,7 @@ import { useAutoWindowSize } from '../hooks/use-auto-window-size';
 import { PrinterStage } from '../components/PrinterStage';
 import {
   RECEIPT_WINDOW_PADDING,
+  getAutostartEnabled,
   getCurrentWindowBounds,
   hideCurrentWindow,
   isTauriRuntime,
@@ -45,6 +46,18 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
   useEffect(() => {
     void setCurrentWindowPinned(state.settings.printerPinned);
   }, [state.settings.printerPinned]);
+
+  // 启动时向 Windows 核对真实的开机自启状态，避免与任务管理器中的实际开关不一致
+  useEffect(() => {
+    if (!desktop) return;
+    void getAutostartEnabled().then((actual) => {
+      if (actual !== null && actual !== state.settings.autostart) {
+        void actions.updateSettings({ autostart: actual });
+      }
+    });
+    // 仅在窗口首次挂载时对账一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktop]);
 
   const handleTearOff = useCallback(
     async (receipt: ReceiptItem, rect: DOMRect) => {
