@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg"
+     width="1200" height="224" viewBox="0 0 1200 224"
+     role="img" aria-labelledby="wf-title wf-desc">
+  <title id="wf-title">Receipt Note Lite 三步使用流程</title>
+  <desc id="wf-desc">第一步在机身纸槽输入并实时预览样式，第二步按快捷键打印并沿切刀撕下，第三步在桌面自由摆放、置顶、编辑或导出图片。</desc>
+
+  <!-- 浅暖纸底板 -->
+  <rect width="1200" height="224" rx="22" fill="#F4EFE6" stroke="#DBD1C0" stroke-width="1.5"/>
+
+  <!-- Step 01 -->
+  <g transform="translate(36 30)">
+    <rect x="0" y="0" width="340" height="164" rx="16" fill="#FFFDFA" stroke="#DFD6C7" stroke-width="1.2"/>
+    <rect x="20" y="18" width="44" height="26" rx="13" fill="#F6E5DC"/>
+    <text x="42" y="37" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="800" fill="#C85030">01</text>
+    <text x="76" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="22" font-weight="700" fill="#231F1A">写入并实时预览</text>
+    <line x1="20" y1="58" x2="320" y2="58" stroke="#E2D9CB" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">在纸槽里写下待办或备忘，</text>
+    <text x="20" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">纸色、字体、清单与贴纸即点即见。</text>
+  </g>
+
+  <!-- Arrow 1 -->
+  <path d="M390 112 H418 M411 104 L420 112 L411 120" fill="none" stroke="#C85030" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 02 -->
+  <g transform="translate(430 30)">
+    <rect x="0" y="0" width="340" height="164" rx="16" fill="#FFFDFA" stroke="#DFD6C7" stroke-width="1.2"/>
+    <rect x="20" y="18" width="44" height="26" rx="13" fill="#F6E5DC"/>
+    <text x="42" y="37" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="800" fill="#C85030">02</text>
+    <text x="76" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="22" font-weight="700" fill="#231F1A">打印并沿切刀撕下</text>
+    <line x1="20" y1="58" x2="320" y2="58" stroke="#E2D9CB" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">按 Ctrl + Enter 逐行送纸，</text>
+    <text x="20" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">点击或向右滑动切刀拨片撕下。</text>
+  </g>
+
+  <!-- Arrow 2 -->
+  <path d="M784 112 H812 M805 104 L814 112 L805 120" fill="none" stroke="#C85030" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Step 03 -->
+  <g transform="translate(824 30)">
+    <rect x="0" y="0" width="340" height="164" rx="16" fill="#FFFDFA" stroke="#DFD6C7" stroke-width="1.2"/>
+    <rect x="20" y="18" width="44" height="26" rx="13" fill="#F6E5DC"/>
+    <text x="42" y="37" text-anchor="middle" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="800" fill="#C85030">03</text>
+    <text x="76" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="22" font-weight="700" fill="#231F1A">独立悬浮在桌面</text>
+    <line x1="20" y1="58" x2="320" y2="58" stroke="#E2D9CB" stroke-width="1.2" stroke-dasharray="5 5"/>
+    <text x="20" y="92" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">自由拖拽、置顶、双击编辑，</text>
+    <text x="20" y="122" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" fill="#524B42">右键导出高清 PNG 或一键归档。</text>
+  </g>
+</svg>
