@@ -7,6 +7,7 @@ import { useDragIntent } from '../hooks/use-drag-intent';
 import { ReceiptCard } from '../components/ReceiptCard';
 import {
   announceReceiptWindowReady,
+  emitLoadDraft,
   isTauriRuntime,
   onCurrentWindowMoved,
   setCurrentWindowPinned,
@@ -115,7 +116,10 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
         className="receipt--floating"
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}
+        onToggleTranslucent={() => void actions.updateReceipt(receipt.id, { translucent: !receipt.translucent })}
+        onLoadToPrinter={() => void emitLoadDraft({ title: receipt.title, content: receipt.content, format: receipt.format })}
         onArchive={() => void actions.archiveReceipt(receipt.id)}
+        onDelete={() => void actions.deleteReceipt(receipt.id)}
         onSave={(patch) => void actions.updateReceipt(receipt.id, patch)}
       />
     </div>

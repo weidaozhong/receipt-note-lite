@@ -36,16 +36,31 @@ export interface I18nStrings {
   pinNote: string;
   unpinNote: string;
   archiveNote: string;
+  deleteNote: string;
+  confirmDelete: string;
+  translucentOn: string;
+  translucentOff: string;
+  loadToPrinter: string;
   copyNote: string;
   copiedNote: string;
   exportPng: string;
   exportedPng: string;
   clearArchive: string;
+  minimizeToTaskbar: string;
+  hideToTray: string;
+  exitApp: string;
+  noActiveNotes: string;
+  undo: string;
+  archivedToast: string;
+  deletedToast: string;
+  onboardingSteps: [string, string, string];
   close: string;
   popoutNote: string;
   formats: Record<ListFormatId, string>;
   settings: {
     title: string;
+    tabAppearance: string;
+    tabSystem: string;
     printerColor: string;
     paperColor: string;
     fontFamily: string;
@@ -57,6 +72,10 @@ export interface I18nStrings {
     showBarcode: string;
     sound: string;
     autostart: string;
+    defaultPinNewNote: string;
+    closeAction: string;
+    closeToTray: string;
+    closeExit: string;
     shortcutsTitle: string;
     shortcutReset: string;
     shortcutRecording: string;
@@ -112,11 +131,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '置顶',
     unpinNote: '取消置顶',
     archiveNote: '归档',
+    deleteNote: '直接删除',
+    confirmDelete: '再次点击确认删除',
+    translucentOn: '半透明显示',
+    translucentOff: '恢复不透明',
+    loadToPrinter: '载入重打',
     copyNote: '复制内容',
     copiedNote: '已复制',
     exportPng: '导出图片',
     exportedPng: '已导出',
     clearArchive: '清空归档',
+    minimizeToTaskbar: '最小化到任务栏',
+    hideToTray: '收起到托盘',
+    exitApp: '退出程序',
+    noActiveNotes: '暂无桌面小票',
+    undo: '撤销',
+    archivedToast: '已收进归档箱',
+    deletedToast: '已删除小票',
+    onboardingSteps: ['输入内容', '打印出纸', '切刀撕下'],
     close: '关闭',
     popoutNote: '独立悬浮窗',
     formats: {
@@ -128,6 +160,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     },
     settings: {
       title: '机身与纸张自定义',
+      tabAppearance: '外观',
+      tabSystem: '系统',
       printerColor: '机身外壳颜色',
       paperColor: '小票纸色',
       fontFamily: '小票字体',
@@ -139,6 +173,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: '显示底部条形码',
       sound: '打印与撕纸音效',
       autostart: '开机自动启动',
+      defaultPinNewNote: '新小票默认置顶',
+      closeAction: '关闭按钮行为',
+      closeToTray: '收起托盘',
+      closeExit: '直接退出',
       shortcutsTitle: '快捷键（点击可直接改键）',
       shortcutReset: '恢复默认',
       shortcutRecording: '按下组合键…',
@@ -219,11 +257,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '置頂',
     unpinNote: '取消置頂',
     archiveNote: '封存',
+    deleteNote: '直接刪除',
+    confirmDelete: '再次點擊確認刪除',
+    translucentOn: '半透明顯示',
+    translucentOff: '恢復不透明',
+    loadToPrinter: '載入重印',
     copyNote: '複製內容',
     copiedNote: '已複製',
     exportPng: '匯出圖片',
     exportedPng: '已匯出',
     clearArchive: '清空封存',
+    minimizeToTaskbar: '最小化至工作列',
+    hideToTray: '收起至系統匣',
+    exitApp: '結束程式',
+    noActiveNotes: '尚無桌面小票',
+    undo: '復原',
+    archivedToast: '已移入封存箱',
+    deletedToast: '已刪除小票',
+    onboardingSteps: ['輸入內容', '列印出紙', '切刀撕下'],
     close: '關閉',
     popoutNote: '獨立懸浮窗',
     formats: {
@@ -235,6 +286,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     },
     settings: {
       title: '機身與紙張自訂',
+      tabAppearance: '外觀',
+      tabSystem: '系統',
       printerColor: '機身外殼顏色',
       paperColor: '小票紙色',
       fontFamily: '小票字體',
@@ -246,6 +299,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: '顯示底部條碼',
       sound: '列印與撕紙音效',
       autostart: '開機自動啟動',
+      defaultPinNewNote: '新小票預設釘選',
+      closeAction: '關閉按鈕行為',
+      closeToTray: '收起系統匣',
+      closeExit: '直接結束',
       shortcutsTitle: '快速鍵（點擊可直接修改）',
       shortcutReset: '恢復預設',
       shortcutRecording: '按下組合鍵…',
@@ -326,11 +383,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: 'Pin',
     unpinNote: 'Unpin',
     archiveNote: 'Archive',
+    deleteNote: 'Delete',
+    confirmDelete: 'Click again to delete',
+    translucentOn: 'Translucent',
+    translucentOff: 'Opaque',
+    loadToPrinter: 'Load to printer',
     copyNote: 'Copy text',
     copiedNote: 'Copied',
     exportPng: 'Export PNG',
     exportedPng: 'Exported',
     clearArchive: 'Clear all',
+    minimizeToTaskbar: 'Minimize to taskbar',
+    hideToTray: 'Hide to tray',
+    exitApp: 'Quit app',
+    noActiveNotes: 'No notes on desk',
+    undo: 'Undo',
+    archivedToast: 'Archived',
+    deletedToast: 'Deleted',
+    onboardingSteps: ['Write', 'Print', 'Tear off'],
     close: 'Close',
     popoutNote: 'Float Window',
     formats: {
@@ -342,6 +412,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     },
     settings: {
       title: 'Printer & Paper Style',
+      tabAppearance: 'Style',
+      tabSystem: 'System',
       printerColor: 'Housing Color',
       paperColor: 'Paper Tint',
       fontFamily: 'Typeface',
@@ -353,6 +425,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: 'Show bottom barcode',
       sound: 'Printer & tear sounds',
       autostart: 'Launch at startup',
+      defaultPinNewNote: 'Pin new notes by default',
+      closeAction: 'On close button',
+      closeToTray: 'Hide to tray',
+      closeExit: 'Quit',
       shortcutsTitle: 'Shortcuts (click to rebind)',
       shortcutReset: 'Reset',
       shortcutRecording: 'Press keys…',
@@ -433,11 +509,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '固定',
     unpinNote: '解除',
     archiveNote: '保管',
+    deleteNote: '削除',
+    confirmDelete: 'もう一度クリックで削除',
+    translucentOn: '半透明表示',
+    translucentOff: '不透明に戻す',
+    loadToPrinter: '本体へ読込',
     copyNote: 'コピー',
     copiedNote: 'コピー済み',
     exportPng: 'PNG保存',
     exportedPng: '保存済み',
     clearArchive: 'すべて削除',
+    minimizeToTaskbar: 'タスクバーに最小化',
+    hideToTray: 'トレイに格納',
+    exitApp: 'アプリを終了',
+    noActiveNotes: 'デスクトップにメモなし',
+    undo: '元に戻す',
+    archivedToast: '保管しました',
+    deletedToast: '削除しました',
+    onboardingSteps: ['入力', '印刷', '切り取り'],
     close: '閉じる',
     popoutNote: '独立ウィンドウ',
     formats: {
@@ -449,6 +538,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     },
     settings: {
       title: '本体と用紙のカスタマイズ',
+      tabAppearance: '外観',
+      tabSystem: 'システム',
       printerColor: '本体カラー',
       paperColor: '用紙カラー',
       fontFamily: 'フォント',
@@ -460,6 +551,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showBarcode: 'バーコードを印字する',
       sound: '印刷・切り取り音',
       autostart: 'ログイン時に自動起動',
+      defaultPinNewNote: '新しいメモを常に手前にする',
+      closeAction: '閉じるボタンの動作',
+      closeToTray: 'トレイ格納',
+      closeExit: '終了',
       shortcutsTitle: 'ショートカット（クリックで変更）',
       shortcutReset: 'リセット',
       shortcutRecording: 'キーを入力…',

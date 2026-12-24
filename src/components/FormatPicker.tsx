@@ -1,7 +1,14 @@
+import { AlignLeft, List, ListChecks, ListOrdered, Minus } from 'lucide-react';
 import type { ListFormatId } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 
-const FORMAT_ORDER: ListFormatId[] = ['plain', 'checklist', 'bullet', 'dash', 'numbered'];
+const FORMAT_ITEMS: { id: ListFormatId; icon: typeof AlignLeft }[] = [
+  { id: 'plain', icon: AlignLeft },
+  { id: 'checklist', icon: ListChecks },
+  { id: 'bullet', icon: List },
+  { id: 'dash', icon: Minus },
+  { id: 'numbered', icon: ListOrdered },
+];
 
 interface FormatPickerProps {
   value: ListFormatId;
@@ -11,23 +18,30 @@ interface FormatPickerProps {
 }
 
 /**
- * 列表排版格式分段选择器（打印机输入区与小票编辑态共用）
+ * 列表排版格式纯图标分段选择器（悬停显示名称提示，跨语言直观通用）
  */
 export function FormatPicker({ value, t, compact, onChange }: FormatPickerProps) {
+  const iconSize = compact ? 13 : 14;
+
   return (
     <div className={`format-picker ${compact ? 'format-picker--compact' : ''}`} role="radiogroup">
-      {FORMAT_ORDER.map((format) => (
-        <button
-          key={format}
-          type="button"
-          role="radio"
-          aria-checked={value === format}
-          className={`format-picker__item ${value === format ? 'is-selected' : ''}`}
-          onClick={() => onChange(format)}
-        >
-          {t.formats[format]}
-        </button>
-      ))}
+      {FORMAT_ITEMS.map(({ id, icon: Icon }) => {
+        const label = t.formats[id];
+        return (
+          <button
+            key={id}
+            type="button"
+            role="radio"
+            aria-checked={value === id}
+            aria-label={label}
+            title={label}
+            className={`format-picker__item ${value === id ? 'is-selected' : ''}`}
+            onClick={() => onChange(id)}
+          >
+            <Icon size={iconSize} strokeWidth={2} aria-hidden="true" />
+          </button>
+        );
+      })}
     </div>
   );
 }

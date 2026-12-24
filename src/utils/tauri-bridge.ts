@@ -9,6 +9,13 @@ import { DEFAULT_SHORTCUTS } from './shortcuts';
 const STORAGE_KEY = 'receipt-note-lite-state-v1';
 const STATE_EVENT = 'receipt-state-updated';
 const WINDOW_READY_EVENT = 'receipt-window-ready';
+const LOAD_DRAFT_EVENT = 'receipt-load-draft';
+
+export interface DraftPayload {
+  title: string;
+  content: string;
+  format: ReceiptItem['format'];
+}
 
 export const RECEIPT_WINDOW_PREFIX = 'receipt-';
 /** 小票悬浮窗四周留白，用于容纳投影与倾斜，避免透明窗口裁掉阴影 */
@@ -56,8 +63,8 @@ export function getWindowContext(): WindowContext {
 /**
  * 校验并兼容加载的持久化数据，防止损坏的 JSON 导致启动崩溃
  */
-function sanitizePersistedState(raw: unknown): PersistedState {
-  const fallback = createInitialState();
+function sanitizePersistedState(raw: unknown, includeSamples: boolean): PersistedState {
+  const fallback = createInitialState(includeSamples);
   if (!raw || typeof raw !== 'object') {
     return fallback;
   }
@@ -112,21 +119,21 @@ export async function loadPersistedState(): Promise<PersistedState> {
     try {
       const rawJson = await invoke<string | null>('load_state_json');
       if (rawJson) {
-        return sanitizePersistedState(JSON.parse(rawJson));
+        return sanitizePersistedState(JSON.parse(rawJson), false);
       }
-      const initial = createInitialState();
+      const initial = createInitialState(false);
       await invoke('save_state_json', { payload: JSON.stringify(initial) });
       return initial;
     } catch {
-      return createInitialState();
+      return createInitialState(false);
     }
   }
 
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
-    return raw ? sanitizePersistedState(JSON.parse(raw)) : createInitialState();
+    return raw ? sanitizePersistedState(JSON.parse(raw), true) : createInitialState(true);
   } catch {
-    return createInitialState();
+    return createInitialState(true);
   }
 }
 
@@ -260,6 +267,61 @@ export async function hideCurrentWindow(): Promise<void> {
     await getCurrentWindow().hide();
   } catch {
     // 忽略
+  }
+}
+
+export async function minimizeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().minimize();
+  } catch {
+    // 忽略
+  }
+}
+
+export async function exitApplication(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('exit_app');
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 将某张小票内容载入打印机纸槽并唤出打印机窗口
+ */
+export async function emitLoadDraft(payload: DraftPayload): Promise<void> {
+  if (!isTauriRuntime()) {
+    window.dispatchEvent(new CustomEvent<DraftPayload>(LOAD_DRAFT_EVENT, { detail: payload }));
+    return;
+  }
+  try {
+    await emit(LOAD_DRAFT_EVENT, payload);
+    await invoke('show_main_printer');
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 打印机窗口订阅“载入重打”事件
+ */
+export async function subscribeLoadDraft(handler: (payload: DraftPayload) => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    const onCustom = (event: Event) => {
+      const detail = (event as CustomEvent<DraftPayload>).detail;
+      if (detail) handler(detail);
+    };
+    window.addEventListener(LOAD_DRAFT_EVENT, onCustom);
+    return () => window.removeEventListener(LOAD_DRAFT_EVENT, onCustom);
+  }
+  try {
+    return await listen<DraftPayload>(LOAD_DRAFT_EVENT, (event) => {
+      if (event.payload) handler(event.payload);
+    });
+  } catch {
+    return () => {};
   }
 }
 

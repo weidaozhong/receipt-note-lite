@@ -1,7 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Undo2 } from 'lucide-react';
 import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
+import { emitLoadDraft } from '../utils/tauri-bridge';
 import { PrinterStage } from '../components/PrinterStage';
 import { DeskReceipt } from '../components/DeskReceipt';
 
@@ -11,19 +13,28 @@ interface DeskViewProps {
   t: I18nStrings;
 }
 
-const STACK_ANCHOR = { x: 470, y: 64 };
+const STACK_ANCHOR = { x: 500, y: 64 };
 const TEAR_DROP_PX = 14;
 
 /**
- * 浏览器预览：在一张模拟桌面上同时展示打印机与所有桌面小票，用于开发与视觉验收
+ * 浏览器预览：在一张模拟桌面上同时展示打印机与所有桌面小票
  */
 export function DeskView({ state, actions, t }: DeskViewProps) {
   const active = state.receipts.filter((item) => !item.archived);
   const stacked = state.settings.stackedMode;
+  const [undoItem, setUndoItem] = useState<{ kind: 'archive' | 'delete'; receipt: ReceiptItem } | null>(null);
+  const undoTimerRef = useRef<number>(0);
+
+  useEffect(() => () => window.clearTimeout(undoTimerRef.current), []);
+
+  const scheduleUndo = useCallback((kind: 'archive' | 'delete', receipt: ReceiptItem) => {
+    setUndoItem({ kind, receipt });
+    window.clearTimeout(undoTimerRef.current);
+    undoTimerRef.current = window.setTimeout(() => setUndoItem(null), 3500);
+  }, []);
 
   const handleTearOff = useCallback(
     async (receipt: ReceiptItem, rect: DOMRect) => {
-      // 连续撕下多张小票时自动轻微错开，避免新纸条完全覆盖上一张
       let nextX = rect.left;
       let nextY = rect.top + TEAR_DROP_PX;
       const nearbyCount = active.filter((item) => Math.hypot(item.x - nextX, item.y - nextY) < 48).length;
@@ -38,6 +49,33 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
 
   const toggleStack = useCallback(() => void actions.toggleStack(STACK_ANCHOR), [actions]);
 
+  const handleArchiveWithUndo = useCallback(
+    (receipt: ReceiptItem) => {
+      void actions.archiveReceipt(receipt.id);
+      scheduleUndo('archive', receipt);
+    },
+    [actions, scheduleUndo],
+  );
+
+  const handleDeleteWithUndo = useCallback(
+    (receipt: ReceiptItem) => {
+      void actions.deleteReceipt(receipt.id);
+      scheduleUndo('delete', receipt);
+    },
+    [actions, scheduleUndo],
+  );
+
+  const handleUndo = () => {
+    if (!undoItem) return;
+    window.clearTimeout(undoTimerRef.current);
+    if (undoItem.kind === 'archive') {
+      void actions.restoreReceipt(undoItem.receipt.id);
+    } else {
+      void actions.restoreDeletedReceipt(undoItem.receipt);
+    }
+    setUndoItem(null);
+  };
+
   return (
     <main className="desk">
       <div className="desk__printer">
@@ -48,13 +86,35 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
           isDesktopWindow={false}
           onTearOff={handleTearOff}
           onToggleStack={toggleStack}
-          onHide={() => undefined}
+          onMinimize={() => undefined}
+          onCloseWindow={() => undefined}
+          onExitApp={() => undefined}
         />
       </div>
 
       {active.map((receipt) => (
-        <DeskReceipt key={receipt.id} receipt={receipt} t={t} actions={actions} stacked={stacked} onUnstack={toggleStack} />
+        <DeskReceipt
+          key={receipt.id}
+          receipt={receipt}
+          t={t}
+          actions={actions}
+          stacked={stacked}
+          onUnstack={toggleStack}
+          onArchiveWithUndo={handleArchiveWithUndo}
+          onDeleteWithUndo={handleDeleteWithUndo}
+          onLoadToPrinter={(item) => void emitLoadDraft({ title: item.title, content: item.content, format: item.format })}
+        />
       ))}
+
+      {undoItem && (
+        <div className="undo-toast" role="status">
+          <span>{undoItem.kind === 'archive' ? t.archivedToast : t.deletedToast}</span>
+          <button type="button" className="undo-toast__btn" onClick={handleUndo}>
+            <Undo2 size={12} strokeWidth={2.2} aria-hidden="true" />
+            <span>{t.undo}</span>
+          </button>
+        </div>
+      )}
 
       <footer className="desk__badge">
         <span className="desk__badge-dot" aria-hidden="true" />

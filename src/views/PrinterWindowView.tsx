@@ -6,10 +6,12 @@ import { useAutoWindowSize } from '../hooks/use-auto-window-size';
 import { PrinterStage } from '../components/PrinterStage';
 import {
   RECEIPT_WINDOW_PADDING,
+  exitApplication,
   getAutostartEnabled,
   getCurrentWindowBounds,
   hideCurrentWindow,
   isTauriRuntime,
+  minimizeCurrentWindow,
   setCurrentWindowPinned,
   syncReceiptWindows,
   waitForReceiptWindowReady,
@@ -26,7 +28,6 @@ const STAGE_PADDING = 22;
 
 /**
  * Tauri 主窗口：透明无边框的打印机本体
- * 撕下的小票会变成独立的透明悬浮窗，打印机负责让窗口集合与数据保持一致
  */
 export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
@@ -34,7 +35,6 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
   useAutoWindowSize(rootRef, desktop);
 
   const active = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
-  // 只有小票集合增减时才对账窗口，拖动、勾选等高频修改不触发
   const activeSignature = active.map((item) => item.id).join('|');
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -47,7 +47,6 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
     void setCurrentWindowPinned(state.settings.printerPinned);
   }, [state.settings.printerPinned]);
 
-  // 启动时向 Windows 核对真实的开机自启状态，避免与任务管理器中的实际开关不一致
   useEffect(() => {
     if (!desktop) return;
     void getAutostartEnabled().then((actual) => {
@@ -55,7 +54,6 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
         void actions.updateSettings({ autostart: actual });
       }
     });
-    // 仅在窗口首次挂载时对账一次
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [desktop]);
 
@@ -77,6 +75,14 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
     await actions.toggleStack(anchor);
   }, [actions]);
 
+  const handleCloseWindow = useCallback(() => {
+    if (state.settings.closeAction === 'exit') {
+      void exitApplication();
+    } else {
+      void hideCurrentWindow();
+    }
+  }, [state.settings.closeAction]);
+
   return (
     <div ref={rootRef} className="window-root window-root--printer">
       <PrinterStage
@@ -86,7 +92,9 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
         isDesktopWindow={desktop}
         onTearOff={handleTearOff}
         onToggleStack={() => void toggleStack()}
-        onHide={() => void hideCurrentWindow()}
+        onMinimize={() => void minimizeCurrentWindow()}
+        onCloseWindow={handleCloseWindow}
+        onExitApp={() => void exitApplication()}
       />
     </div>
   );

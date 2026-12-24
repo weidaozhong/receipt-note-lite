@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
-import { X } from 'lucide-react';
+import { PenLine, Printer as PrinterIcon, Scissors, X } from 'lucide-react';
 import type { ListFormatId, PersistedState, ReceiptItem, ShortcutMap } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { PRINTER_THEMES } from '../constants/themes';
@@ -7,7 +7,12 @@ import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { useDragIntent } from '../hooks/use-drag-intent';
 import { playClickSound, playPaperTearSound, playPrintFeedSound } from '../utils/sound';
 import { matchesShortcut } from '../utils/shortcuts';
-import { startCurrentWindowDrag, syncAutostart, syncGlobalShortcuts } from '../utils/tauri-bridge';
+import {
+  startCurrentWindowDrag,
+  subscribeLoadDraft,
+  syncAutostart,
+  syncGlobalShortcuts,
+} from '../utils/tauri-bridge';
 import { Printer, type PrinterPanel, type PrintPhase } from './Printer';
 import { ReceiptPaper } from './ReceiptPaper';
 import { SettingsPanel } from './SettingsPanel';
@@ -18,10 +23,11 @@ interface PrinterStageProps {
   actions: ReceiptStoreActions;
   t: I18nStrings;
   isDesktopWindow: boolean;
-  /** 撕下后交给外层放置（桌面画布或独立窗口），resolve 后才收回机内纸条 */
   onTearOff: (receipt: ReceiptItem, paperRect: DOMRect) => Promise<void>;
   onToggleStack: () => void;
-  onHide: () => void;
+  onMinimize: () => void;
+  onCloseWindow: () => void;
+  onExitApp: () => void;
 }
 
 interface PrintJob {
@@ -35,9 +41,6 @@ function createReceiptId(): string {
 
 const EXISTING_BULLET_RE = /^\s*(?:[-*•—]|\d+\.)\s+/;
 
-/**
- * 规范化输入：去掉尾部空行；切换到带符号列表时自动清理重复的粘贴前缀
- */
 function normalizeContent(content: string, format: ListFormatId): string {
   const trimmed = content.replace(/\s+$/, '');
   if (format === 'plain') return trimmed;
@@ -57,9 +60,6 @@ function normalizeContent(content: string, format: ListFormatId): string {
     .join('\n');
 }
 
-/**
- * 退纸修改时把清单标记去掉，还原成用户原本输入的样子
- */
 function stripChecklistMarkers(content: string): string {
   return content
     .split('\n')
@@ -68,9 +68,19 @@ function stripChecklistMarkers(content: string): string {
 }
 
 /**
- * 打印机舞台：机身 + 出纸 + 侧边面板，负责「输入 → 出纸 → 撕下」的完整状态机
+ * 打印机舞台：机身 + 首次轻引导 + 出纸 + 侧边双页签面板
  */
-export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, onToggleStack, onHide }: PrinterStageProps) {
+export function PrinterStage({
+  state,
+  actions,
+  t,
+  isDesktopWindow,
+  onTearOff,
+  onToggleStack,
+  onMinimize,
+  onCloseWindow,
+  onExitApp,
+}: PrinterStageProps) {
   const { settings } = state;
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
@@ -86,7 +96,28 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
   const sound = settings.soundEnabled;
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
 
-  // 正在机口悬挂的未撕小票也实时响应样式微调，保证“点哪个立刻看得到”
+  const activeCount = state.receipts.filter((item) => !item.archived).length;
+  const archived = state.receipts.filter((item) => item.archived);
+
+  // 监听来自任意桌面小票的「载入重打」请求，直接把模板回填到纸槽
+  useEffect(() => {
+    let unlisten: (() => void) | null = null;
+    let disposed = false;
+    void subscribeLoadDraft((draft) => {
+      setTitle(draft.title);
+      setContent(stripChecklistMarkers(draft.content));
+      setFormat(draft.format);
+      setPanel(null);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      unlisten?.();
+    };
+  }, []);
+
   const liveJobReceipt = useMemo<ReceiptItem | null>(() => {
     if (!job) return null;
     return {
@@ -129,6 +160,10 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
       await tearCurrent();
     }
 
+    if (!settings.onboardingDismissed) {
+      void actions.updateSettings({ onboardingDismissed: true });
+    }
+
     const now = Date.now();
     const receipt: ReceiptItem = {
       id: createReceiptId(),
@@ -145,7 +180,8 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
       accent: settings.accent,
       showDateTime: settings.showDateTime,
       showBarcode: settings.showBarcode,
-      pinned: false,
+      pinned: settings.defaultPinNewNote,
+      translucent: false,
       archived: false,
       x: 0,
       y: 0,
@@ -157,7 +193,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     setTitle('');
     setContent('');
     playPrintFeedSound(sound);
-  }, [content, format, settings, sound, state.nextSerial, tearCurrent, title]);
+  }, [actions, content, format, settings, sound, state.nextSerial, tearCurrent, title]);
 
   const handleRetract = useCallback(() => {
     const current = jobRef.current;
@@ -204,13 +240,12 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     return () => window.removeEventListener('keydown', handleKey);
   }, [panel, closePanel]);
 
-  // 监听自定义的机内快捷键（堆叠整理 / 键盘撕纸），避免在快捷键录入态时误触发
   useEffect(() => {
     const handleAppShortcut = (event: KeyboardEvent) => {
       const target = event.target as HTMLElement | null;
       if (target?.closest('[data-shortcut-recorder]')) return;
 
-      if (matchesShortcut(event, settings.shortcuts.toggleStack)) {
+      if (activeCount > 0 && matchesShortcut(event, settings.shortcuts.toggleStack)) {
         event.preventDefault();
         playClickSound(sound);
         onToggleStack();
@@ -228,7 +263,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     };
     window.addEventListener('keydown', handleAppShortcut);
     return () => window.removeEventListener('keydown', handleAppShortcut);
-  }, [onToggleStack, settings.shortcuts.printOrTear, settings.shortcuts.toggleStack, sound, tearCurrent]);
+  }, [activeCount, onToggleStack, settings.shortcuts.printOrTear, settings.shortcuts.toggleStack, sound, tearCurrent]);
 
   const handleShortcutsChange = useCallback(
     async (next: ShortcutMap) => {
@@ -259,7 +294,6 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     },
   });
 
-  const archived = state.receipts.filter((item) => item.archived);
   const isPersimmon = settings.printerColor === 'persimmon';
   const panelStyle = {
     '--shell': isPersimmon ? '#f6e7dc' : theme.shell,
@@ -270,6 +304,9 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
     '--shell-text': isPersimmon ? '#2c231d' : theme.text,
     '--shell-subtext': isPersimmon ? '#7a6354' : theme.subtext,
   } as CSSProperties;
+
+  // 仅在首次启动且桌面空无小票、未出纸时显示极简图标引导，打印第一张后自动消失
+  const showOnboarding = !settings.onboardingDismissed && activeCount === 0 && !job;
 
   return (
     <div className="printer-stage" style={{ zoom: settings.scale }}>
@@ -282,9 +319,10 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
           title={title}
           content={content}
           format={format}
+          activeCount={activeCount}
           archivedCount={archived.length}
           activePanel={panel}
-          showHideButton={isDesktopWindow}
+          showWindowControls={isDesktopWindow}
           onTitleChange={setTitle}
           onContentChange={setContent}
           onFormatChange={(nextFormat) => {
@@ -296,6 +334,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
           onRetract={handleRetract}
           onTogglePanel={togglePanel}
           onToggleStack={() => {
+            if (activeCount === 0) return;
             playClickSound(sound);
             onToggleStack();
           }}
@@ -307,11 +346,40 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
             playClickSound(sound);
             void actions.updateSettings({ printerPinned: !settings.printerPinned });
           }}
-          onHide={onHide}
+          onMinimize={onMinimize}
+          onCloseWindow={onCloseWindow}
           onBrandPointerDown={brandDrag.onPointerDown}
           onBrandPointerMove={brandDrag.onPointerMove}
           onBrandPointerUp={brandDrag.onPointerUp}
         />
+
+        {showOnboarding && (
+          <div className="onboarding-pill" style={panelStyle}>
+            <span className="onboarding-step">
+              <PenLine size={12} strokeWidth={2} aria-hidden="true" />
+              <span>{t.onboardingSteps[0]}</span>
+            </span>
+            <span className="onboarding-sep" aria-hidden="true">›</span>
+            <span className="onboarding-step">
+              <PrinterIcon size={12} strokeWidth={2} aria-hidden="true" />
+              <span>{t.onboardingSteps[1]}</span>
+            </span>
+            <span className="onboarding-sep" aria-hidden="true">›</span>
+            <span className="onboarding-step">
+              <Scissors size={12} strokeWidth={2} aria-hidden="true" />
+              <span>{t.onboardingSteps[2]}</span>
+            </span>
+            <button
+              type="button"
+              className="onboarding-close"
+              onClick={() => void actions.updateSettings({ onboardingDismissed: true })}
+              title={t.close}
+              aria-label={t.close}
+            >
+              <X size={11} strokeWidth={2.2} />
+            </button>
+          </div>
+        )}
 
         <div className="paper-output" aria-live="polite">
           {job && liveJobReceipt && (
@@ -348,6 +416,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
               t={t}
               settings={settings}
               shortcutError={shortcutError}
+              isDesktopWindow={isDesktopWindow}
               onChange={(patch) => {
                 playClickSound(sound);
                 if (typeof patch.autostart === 'boolean') {
@@ -363,6 +432,7 @@ export function PrinterStage({ state, actions, t, isDesktopWindow, onTearOff, on
               }}
               onShortcutsChange={(next) => void handleShortcutsChange(next)}
               onRestoreGlobalShortcuts={handleRestoreGlobalShortcuts}
+              onExitApp={onExitApp}
             />
           ) : (
             <ArchivePanel

@@ -1,6 +1,19 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { Archive, Check, Copy, Download, PencilLine, Pin, PinOff, X } from 'lucide-react';
+import {
+  Archive,
+  Check,
+  Copy,
+  CornerUpLeft,
+  Download,
+  Eye,
+  EyeOff,
+  PencilLine,
+  Pin,
+  PinOff,
+  Trash2,
+  X,
+} from 'lucide-react';
 import type { AccentStyleId, ListFormatId, PaperColorId, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { ACCENT_OPTIONS, PAPER_THEMES } from '../constants/themes';
@@ -16,16 +29,31 @@ interface ReceiptCardProps {
   style?: CSSProperties;
   onToggleLine: (lineIndex: number) => void;
   onTogglePin: () => void;
+  onToggleTranslucent: () => void;
+  onLoadToPrinter: () => void;
   onArchive: () => void;
+  onDelete: () => void;
   onSave: (patch: Pick<ReceiptItem, 'title' | 'content' | 'format' | 'paperColor' | 'accent'>) => void;
 }
 
 const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kraft'];
 
 /**
- * 可交互的桌面小票：悬停工具条 + 右键快捷菜单 + 双击原位编辑 + 零依赖高清 PNG 导出
+ * 可交互的桌面小票：纯图标悬停工具条 + 右键菜单（含直接删除/半透明/载入重打）+ 双击原位编辑
  */
-export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogglePin, onArchive, onSave }: ReceiptCardProps) {
+export function ReceiptCard({
+  receipt,
+  t,
+  className,
+  style,
+  onToggleLine,
+  onTogglePin,
+  onToggleTranslucent,
+  onLoadToPrinter,
+  onArchive,
+  onDelete,
+  onSave,
+}: ReceiptCardProps) {
   const [draft, setDraft] = useState<{
     title: string;
     content: string;
@@ -36,6 +64,7 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const copyTimerRef = useRef<number>(0);
   const exportTimerRef = useRef<number>(0);
   const editing = draft !== null;
@@ -50,7 +79,10 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
 
   useEffect(() => {
     if (!contextMenu) return;
-    const close = () => setContextMenu(null);
+    const close = () => {
+      setContextMenu(null);
+      setConfirmDelete(false);
+    };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close();
     };
@@ -66,6 +98,7 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
 
   const startEdit = () => {
     setContextMenu(null);
+    setConfirmDelete(false);
     setDraft({
       title: receipt.title,
       content: receipt.content,
@@ -108,9 +141,9 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
     if (editing) return;
     event.preventDefault();
     event.stopPropagation();
-    // 贴边防裁切，确保右键菜单完整落在可视窗口内
-    const menuW = 156;
-    const menuH = 192;
+    setConfirmDelete(false);
+    const menuW = 166;
+    const menuH = 264;
     const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, event.clientX));
     const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, event.clientY));
     setContextMenu({ x, y });
@@ -216,14 +249,20 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
         </div>
       </div>
 
+      {/* 取消与保存使用纯图标紧凑键，窄 58mm 小票内不拥挤 */}
       <div className="receipt-editor__actions">
-        <button type="button" className="mini-btn" onClick={() => setDraft(null)}>
-          <X size={12} strokeWidth={2.2} />
-          {t.cancel}
+        <button type="button" className="mini-btn mini-btn--icon" onClick={() => setDraft(null)} title={t.cancel} aria-label={t.cancel}>
+          <X size={14} strokeWidth={2.2} />
         </button>
-        <button type="button" className="mini-btn mini-btn--primary" onClick={commitEdit} disabled={!draft.content.trim()}>
-          <Check size={12} strokeWidth={2.4} />
-          {t.save}
+        <button
+          type="button"
+          className="mini-btn mini-btn--icon mini-btn--primary"
+          onClick={commitEdit}
+          disabled={!draft.content.trim()}
+          title={t.save}
+          aria-label={t.save}
+        >
+          <Check size={14} strokeWidth={2.5} />
         </button>
       </div>
     </div>
@@ -234,6 +273,7 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
   return (
     <>
       <div
+        className={receipt.translucent && !editing ? 'receipt-translucent-wrap' : undefined}
         onContextMenu={handleContextMenu}
         onDoubleClick={(event) => {
           if (editing) return;
@@ -269,6 +309,18 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
               <PencilLine size={13} strokeWidth={2} />
               <span>{t.edit}</span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="context-menu__item"
+              onClick={() => {
+                setContextMenu(null);
+                onLoadToPrinter();
+              }}
+            >
+              <CornerUpLeft size={13} strokeWidth={2} />
+              <span>{t.loadToPrinter}</span>
+            </button>
             <button type="button" role="menuitem" className="context-menu__item" onClick={() => void handleCopy()}>
               <Copy size={13} strokeWidth={2} />
               <span>{t.copyNote}</span>
@@ -289,11 +341,23 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
               {receipt.pinned ? <PinOff size={13} strokeWidth={2} /> : <Pin size={13} strokeWidth={2} />}
               <span>{receipt.pinned ? t.unpinNote : t.pinNote}</span>
             </button>
+            <button
+              type="button"
+              role="menuitem"
+              className="context-menu__item"
+              onClick={() => {
+                setContextMenu(null);
+                onToggleTranslucent();
+              }}
+            >
+              {receipt.translucent ? <Eye size={13} strokeWidth={2} /> : <EyeOff size={13} strokeWidth={2} />}
+              <span>{receipt.translucent ? t.translucentOff : t.translucentOn}</span>
+            </button>
             <div className="context-menu__divider" />
             <button
               type="button"
               role="menuitem"
-              className="context-menu__item context-menu__item--danger"
+              className="context-menu__item"
               onClick={() => {
                 setContextMenu(null);
                 onArchive();
@@ -301,6 +365,23 @@ export function ReceiptCard({ receipt, t, className, style, onToggleLine, onTogg
             >
               <Archive size={13} strokeWidth={2} />
               <span>{t.archiveNote}</span>
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              className={`context-menu__item context-menu__item--danger ${confirmDelete ? 'is-confirming' : ''}`}
+              onClick={() => {
+                if (confirmDelete) {
+                  setContextMenu(null);
+                  setConfirmDelete(false);
+                  onDelete();
+                } else {
+                  setConfirmDelete(true);
+                }
+              }}
+            >
+              <Trash2 size={13} strokeWidth={2} />
+              <span>{confirmDelete ? t.confirmDelete : t.deleteNote}</span>
             </button>
           </div>,
           document.body,

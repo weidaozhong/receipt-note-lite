@@ -1,5 +1,17 @@
 import { useMemo, useRef, type CSSProperties, type PointerEvent as ReactPointerEvent } from 'react';
-import { Archive, Layers, Minus, Pin, PinOff, RotateCcw, SlidersHorizontal, Volume2, VolumeX } from 'lucide-react';
+import {
+  Archive,
+  Layers,
+  Minus,
+  Pin,
+  PinOff,
+  Printer as PrinterIcon,
+  RotateCcw,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import type { AppSettings, ListFormatId } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, TEXT_SIZE_PX } from '../constants/themes';
@@ -20,9 +32,10 @@ interface PrinterProps {
   title: string;
   content: string;
   format: ListFormatId;
+  activeCount: number;
   archivedCount: number;
   activePanel: PrinterPanel;
-  showHideButton: boolean;
+  showWindowControls: boolean;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
   onFormatChange: (format: ListFormatId) => void;
@@ -33,7 +46,8 @@ interface PrinterProps {
   onToggleStack: () => void;
   onToggleSound: () => void;
   onTogglePin: () => void;
-  onHide: () => void;
+  onMinimize: () => void;
+  onCloseWindow: () => void;
   onBrandPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
   onBrandPointerMove: (event: ReactPointerEvent<HTMLElement>) => void;
   onBrandPointerUp: () => void;
@@ -47,10 +61,10 @@ const WELL_WIDTH_RATIO = {
 } as const;
 
 /**
- * 复古热敏打印机机身：所见即所得纸槽 + 品牌控制栏 + 柔光切刀出纸口
+ * 复古热敏打印机机身：所见即所得纸槽 + 图标化控制栏 + 柔光切刀出纸口
  */
 export function Printer(props: PrinterProps) {
-  const { t, settings, nextSerial, phase, title, content, format, archivedCount, activePanel } = props;
+  const { t, settings, nextSerial, phase, title, content, format, activeCount, archivedCount, activePanel } = props;
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
   const paper = PAPER_THEMES[settings.paperColor] ?? PAPER_THEMES.thermal;
   const canPrint = content.trim().length > 0 && phase !== 'feeding' && phase !== 'handoff';
@@ -60,10 +74,16 @@ export function Printer(props: PrinterProps) {
   const previewBars = useMemo(() => generateBarcodeBars(wellSerial, 37), [wellSerial]);
   const liveDateLabel = useMemo(() => formatReceiptDateTime(Date.now()), [wellSerial, settings.showDateTime]);
 
-  // 根据内容行数（为空时用 1 行淡色占位行，与单行占位文案对齐）实时生成左侧格式符号
   const lines = useMemo(() => (content.length > 0 ? content.split('\n') : ['']), [content]);
   const isGhostLines = content.length === 0;
   const hasSticker = settings.accent.startsWith('sticker-');
+
+  const closeTooltip =
+    settings.closeAction === 'exit'
+      ? t.exitApp
+      : settings.shortcuts.togglePrinter
+        ? `${t.hideToTray}（${formatShortcutDisplay(settings.shortcuts.togglePrinter)}）`
+        : t.hideToTray;
 
   const shellStyle = {
     '--shell': theme.shell,
@@ -127,9 +147,10 @@ export function Printer(props: PrinterProps) {
           <button
             type="button"
             className={`tool-btn ${settings.stackedMode ? 'is-active' : ''}`}
+            disabled={activeCount === 0}
             onClick={props.onToggleStack}
-            title={settings.stackedMode ? t.unstackToggle : t.stackToggle}
-            aria-label={settings.stackedMode ? t.unstackToggle : t.stackToggle}
+            title={activeCount === 0 ? t.noActiveNotes : settings.stackedMode ? t.unstackToggle : t.stackToggle}
+            aria-label={activeCount === 0 ? t.noActiveNotes : settings.stackedMode ? t.unstackToggle : t.stackToggle}
             aria-pressed={settings.stackedMode}
           >
             <Layers size={15} strokeWidth={1.9} />
@@ -154,15 +175,33 @@ export function Printer(props: PrinterProps) {
           >
             {settings.printerPinned ? <Pin size={15} strokeWidth={1.9} /> : <PinOff size={15} strokeWidth={1.9} />}
           </button>
-          {props.showHideButton && (
-            <button type="button" className="tool-btn" onClick={props.onHide} title={t.close} aria-label={t.close}>
-              <Minus size={15} strokeWidth={2.2} />
-            </button>
+
+          {props.showWindowControls && (
+            <>
+              <span className="printer__tool-sep" aria-hidden="true" />
+              <button
+                type="button"
+                className="tool-btn"
+                onClick={props.onMinimize}
+                title={t.minimizeToTaskbar}
+                aria-label={t.minimizeToTaskbar}
+              >
+                <Minus size={14} strokeWidth={2.2} />
+              </button>
+              <button
+                type="button"
+                className="tool-btn tool-btn--close"
+                onClick={props.onCloseWindow}
+                title={closeTooltip}
+                aria-label={closeTooltip}
+              >
+                <X size={14} strokeWidth={2.2} />
+              </button>
+            </>
           )}
         </div>
       </header>
 
-      {/* 内凹纸卷视窗：实时呈现纸色、纸宽、字体、字号、格式前缀、贴纸/胶带、日期与条码 */}
       <div className="printer__bay">
         <div className={`printer__well ${hasSticker ? 'has-sticker' : ''}`}>
           <ReceiptAccent accent={settings.accent} compact />
@@ -252,22 +291,33 @@ export function Printer(props: PrinterProps) {
         <span className="printer__grille" aria-hidden="true" />
         <div className="printer__deck-info">
           {phase === 'ready' ? (
-            <button type="button" className="retract-btn" onClick={props.onRetract}>
-              <RotateCcw size={12} strokeWidth={2.1} aria-hidden="true" />
-              {t.retractPaper}
+            <button
+              type="button"
+              className="retract-icon-btn"
+              onClick={props.onRetract}
+              title={t.retractPaper}
+              aria-label={t.retractPaper}
+            >
+              <RotateCcw size={14} strokeWidth={2.1} aria-hidden="true" />
             </button>
           ) : (
             <span className="printer__hint">
-              {settings.shortcuts.printOrTear ? `${formatShortcutDisplay(settings.shortcuts.printOrTear)} ${t.printButton}` : t.shortcutHint}
+              {settings.shortcuts.printOrTear ? formatShortcutDisplay(settings.shortcuts.printOrTear) : ''}
             </span>
           )}
         </div>
-        <button type="button" className={`print-btn ${phase === 'feeding' ? 'is-busy' : ''}`} onClick={props.onPrint} disabled={!canPrint}>
-          {phase === 'feeding' ? t.printing : t.printButton}
+        <button
+          type="button"
+          className={`print-btn ${phase === 'feeding' ? 'is-busy' : ''}`}
+          onClick={props.onPrint}
+          disabled={!canPrint}
+          title={t.printButton}
+        >
+          <PrinterIcon size={15} strokeWidth={2.2} aria-hidden="true" />
+          <span>{phase === 'feeding' ? t.printing : t.printButton}</span>
         </button>
       </div>
 
-      {/* 柔光浅槽出纸口：去掉厚黑块，露出待出纸的细微纸缘，与拉丝金属切刀齐平衔接 */}
       <div className="printer__mouth">
         <div className="printer__lip" aria-hidden="true">
           <span className="printer__lip-paper" />

@@ -16,6 +16,7 @@ export interface ReceiptStoreActions {
   toggleLine: (id: string, lineIndex: number) => Promise<void>;
   archiveReceipt: (id: string) => Promise<void>;
   restoreReceipt: (id: string) => Promise<void>;
+  restoreDeletedReceipt: (receipt: ReceiptItem) => Promise<void>;
   deleteReceipt: (id: string) => Promise<void>;
   clearArchived: () => Promise<void>;
   bringToFront: (id: string) => Promise<void>;
@@ -107,6 +108,15 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
 
       restoreReceipt: (id) =>
         commit((prev) => patchReceipt(prev, id, { archived: false, zIndex: getTopZIndex(prev.receipts) + 1 })),
+
+      restoreDeletedReceipt: (receipt) =>
+        commit((prev) => {
+          if (prev.receipts.some((item) => item.id === receipt.id)) return prev;
+          return {
+            ...prev,
+            receipts: [...prev.receipts, { ...receipt, archived: false, zIndex: getTopZIndex(prev.receipts) + 1 }],
+          };
+        }),
 
       deleteReceipt: (id) => commit((prev) => ({ ...prev, receipts: prev.receipts.filter((item) => item.id !== id) })),
 

@@ -213,13 +213,25 @@ export const DEFAULT_SETTINGS: AppSettings = {
   printerPinned: false,
   stackedMode: false,
   autostart: false,
+  defaultPinNewNote: false,
+  closeAction: 'tray',
+  onboardingDismissed: false,
   shortcuts: { ...DEFAULT_SHORTCUTS },
 };
 
 /**
- * 生成首次打开时的默认示例小票，让桌面开箱即可体验勾选、拖拽与归档
+ * 生成初始状态：桌面正式版首次启动保持空桌面零干扰，浏览器预览模式保留 2 张示例便于体验
  */
-export function createInitialState(): PersistedState {
+export function createInitialState(includeSamples = false): PersistedState {
+  if (!includeSamples) {
+    return {
+      version: 1,
+      nextSerial: 1,
+      settings: { ...DEFAULT_SETTINGS },
+      receipts: [],
+    };
+  }
+
   const now = Date.now();
   const sampleReceipts: ReceiptItem[] = [
     {

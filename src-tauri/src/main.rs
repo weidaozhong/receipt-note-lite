@@ -39,19 +39,19 @@ fn is_valid_receipt_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+fn read_state_value(app: &AppHandle) -> Option<serde_json::Value> {
+    let path = state_file_path(app).ok()?;
+    let raw = fs::read_to_string(path).ok()?;
+    serde_json::from_str::<serde_json::Value>(&raw).ok()
+}
+
 /// 从本地持久化文件中读取上次保存的两个全局快捷键（兼容旧版单一 globalShortcut 字段）
 fn read_saved_global_shortcuts(app: &AppHandle) -> (String, String) {
     let defaults = (
         DEFAULT_TOGGLE_PRINTER.to_string(),
         DEFAULT_TOGGLE_ALL_NOTES.to_string(),
     );
-    let Ok(path) = state_file_path(app) else {
-        return defaults;
-    };
-    let Ok(raw) = fs::read_to_string(path) else {
-        return defaults;
-    };
-    let Ok(json) = serde_json::from_str::<serde_json::Value>(&raw) else {
+    let Some(json) = read_state_value(app) else {
         return defaults;
     };
     let Some(settings) = json.get("settings") else {
@@ -80,16 +80,79 @@ fn read_saved_global_shortcuts(app: &AppHandle) -> (String, String) {
     (toggle_printer, toggle_all_notes)
 }
 
+fn should_exit_on_close(app: &AppHandle) -> bool {
+    read_state_value(app)
+        .and_then(|json| {
+            json.get("settings")
+                .and_then(|s| s.get("closeAction"))
+                .and_then(|v| v.as_str())
+                .map(|s| s == "exit")
+        })
+        .unwrap_or(false)
+}
+
+/// 校验小票坐标是否落在任一当前已连接显示器的可见区域内；拔掉副屏导致越界时自动拉回主屏
+fn clamp_to_visible_monitors(app: &AppHandle, x: f64, y: f64) -> (f64, f64) {
+    let Ok(monitors) = app.available_monitors() else {
+        return (x, y);
+    };
+    if monitors.is_empty() {
+        return (x, y);
+    }
+
+    for monitor in &monitors {
+        let scale = monitor.scale_factor();
+        let pos = monitor.position();
+        let size = monitor.size();
+        let left = pos.x as f64 / scale;
+        let top = pos.y as f64 / scale;
+        let right = left + size.width as f64 / scale;
+        let bottom = top + size.height as f64 / scale;
+
+        if x >= left - 40.0 && x <= right - 80.0 && y >= top - 20.0 && y <= bottom - 80.0 {
+            return (x, y);
+        }
+    }
+
+    let primary = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| monitors.into_iter().next());
+
+    if let Some(monitor) = primary {
+        let scale = monitor.scale_factor();
+        let pos = monitor.position();
+        let size = monitor.size();
+        let left = pos.x as f64 / scale;
+        let top = pos.y as f64 / scale;
+        let width = size.width as f64 / scale;
+        let height = size.height as f64 / scale;
+        let clamped_x = x.clamp(left + 40.0, (left + width - 320.0).max(left + 40.0));
+        let clamped_y = y.clamp(top + 40.0, (top + height - 320.0).max(top + 40.0));
+        return (clamped_x, clamped_y);
+    }
+
+    (x, y)
+}
+
+fn show_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
 fn toggle_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
         let visible = window.is_visible().unwrap_or(false);
+        let minimized = window.is_minimized().unwrap_or(false);
         let focused = window.is_focused().unwrap_or(false);
-        if visible && focused {
+        if visible && !minimized && focused {
             let _ = window.hide();
         } else {
-            let _ = window.show();
-            let _ = window.unminimize();
-            let _ = window.set_focus();
+            show_main_window(app);
         }
     }
 }
@@ -103,6 +166,16 @@ fn set_all_receipt_windows_visible(app: &AppHandle, visible: bool) {
             } else {
                 let _ = window.hide();
             }
+        }
+    }
+}
+
+fn raise_all_receipt_windows(app: &AppHandle) {
+    ALL_NOTES_HIDDEN.store(false, Ordering::Relaxed);
+    for (label, window) in app.webview_windows() {
+        if label.starts_with(RECEIPT_WINDOW_PREFIX) {
+            let _ = window.show();
+            let _ = window.set_focus();
         }
     }
 }
@@ -172,12 +245,10 @@ fn save_state_json(app: AppHandle, payload: String) -> Result<(), String> {
     if payload.len() > MAX_STATE_BYTES {
         return Err("state payload too large".into());
     }
-    // 只接受合法 JSON，避免写入半截数据导致下次启动解析失败
     serde_json::from_str::<serde_json::Value>(&payload).map_err(|e| e.to_string())?;
 
     let path = state_file_path(&app)?;
     let tmp_path = path.with_extension("json.tmp");
-    // NOTE: 先写临时文件再原子替换，断电或崩溃时不会留下损坏的状态文件
     fs::write(&tmp_path, payload.as_bytes()).map_err(|e| e.to_string())?;
     fs::rename(&tmp_path, &path).map_err(|e| e.to_string())?;
     Ok(())
@@ -194,11 +265,12 @@ async fn open_receipt_window(app: AppHandle, id: String, x: f64, y: f64, pinned:
         return Ok(());
     }
 
-    // 窗口先隐藏创建，前端按内容测好尺寸后自行 show，避免闪烁
+    let (safe_x, safe_y) = clamp_to_visible_monitors(&app, x, y);
+
     WebviewWindowBuilder::new(&app, &label, WebviewUrl::App("index.html".into()))
         .title("Receipt Note")
         .inner_size(300.0, 360.0)
-        .position(x, y)
+        .position(safe_x, safe_y)
         .decorations(false)
         .transparent(true)
         .shadow(false)
@@ -257,16 +329,19 @@ fn sync_global_shortcuts(
     apply_global_shortcuts(&app, &toggle_printer, &toggle_all_notes)
 }
 
-fn show_main_window(app: &AppHandle) {
-    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-        let _ = window.show();
-        let _ = window.unminimize();
-        let _ = window.set_focus();
-    }
+#[tauri::command]
+fn show_main_printer(app: AppHandle) {
+    show_main_window(&app);
+}
+
+#[tauri::command]
+fn exit_app(app: AppHandle) {
+    app.exit(0);
 }
 
 fn center_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        let _ = window.unminimize();
         let _ = window.center();
         let _ = window.show();
         let _ = window.set_focus();
@@ -275,6 +350,10 @@ fn center_main_window(app: &AppHandle) {
 
 fn main() {
     tauri::Builder::default()
+        // 单实例保护需最先注册：用户再次双击桌面图标时直接唤出已在托盘运行的打印机
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
@@ -285,24 +364,29 @@ fn main() {
             get_autostart_enabled,
             set_autostart_enabled,
             pause_global_shortcuts,
-            sync_global_shortcuts
+            sync_global_shortcuts,
+            show_main_printer,
+            exit_app
         ])
         .on_window_event(|window, event| {
-            // 关闭打印机只是收起到托盘，桌面上的小票继续保留
             if window.label() == MAIN_WINDOW_LABEL {
                 if let WindowEvent::CloseRequested { api, .. } = event {
-                    api.prevent_close();
-                    let _ = window.hide();
+                    if should_exit_on_close(window.app_handle()) {
+                        window.app_handle().exit(0);
+                    } else {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    }
                 }
             }
         })
         .setup(|app| {
-            // 启动时按用户上次保存的配置自动注册全部全局快捷键，冲突时不阻断启动
             let (toggle_printer, toggle_all_notes) = read_saved_global_shortcuts(app.handle());
             let _ = apply_global_shortcuts(app.handle(), &toggle_printer, &toggle_all_notes);
 
             let show_item = MenuItemBuilder::with_id("show", "显示打印机").build(app)?;
             let center_item = MenuItemBuilder::with_id("center", "重置打印机位置").build(app)?;
+            let raise_notes_item = MenuItemBuilder::with_id("raise-notes", "全部小票置前").build(app)?;
             let show_notes_item = MenuItemBuilder::with_id("show-notes", "显示全部桌面小票").build(app)?;
             let hide_notes_item = MenuItemBuilder::with_id("hide-notes", "隐藏全部小票（专注）").build(app)?;
             let quit_item = MenuItemBuilder::with_id("quit", "退出 Receipt Note").build(app)?;
@@ -310,6 +394,7 @@ fn main() {
                 .item(&show_item)
                 .item(&center_item)
                 .separator()
+                .item(&raise_notes_item)
                 .item(&show_notes_item)
                 .item(&hide_notes_item)
                 .separator()
@@ -323,6 +408,7 @@ fn main() {
                 .on_menu_event(|app, event| match event.id().as_ref() {
                     "show" => show_main_window(app),
                     "center" => center_main_window(app),
+                    "raise-notes" => raise_all_receipt_windows(app),
                     "show-notes" => set_all_receipt_windows_visible(app, true),
                     "hide-notes" => set_all_receipt_windows_visible(app, false),
                     "quit" => app.exit(0),

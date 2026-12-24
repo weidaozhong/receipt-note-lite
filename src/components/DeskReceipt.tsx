@@ -10,6 +10,9 @@ interface DeskReceiptProps {
   actions: ReceiptStoreActions;
   stacked: boolean;
   onUnstack: () => void;
+  onArchiveWithUndo: (receipt: ReceiptItem) => void;
+  onDeleteWithUndo: (receipt: ReceiptItem) => void;
+  onLoadToPrinter: (receipt: ReceiptItem) => void;
 }
 
 const FRESH_WINDOW_MS = 1500;
@@ -18,7 +21,16 @@ const DRAG_THRESHOLD_PX = 3;
 /**
  * 浏览器预览模式下的桌面小票：画布内自由拖拽、点击置前，堆叠时单击展开
  */
-export function DeskReceipt({ receipt, t, actions, stacked, onUnstack }: DeskReceiptProps) {
+export function DeskReceipt({
+  receipt,
+  t,
+  actions,
+  stacked,
+  onUnstack,
+  onArchiveWithUndo,
+  onDeleteWithUndo,
+  onLoadToPrinter,
+}: DeskReceiptProps) {
   const [dragPos, setDragPos] = useState<{ x: number; y: number } | null>(null);
   const dragRef = useRef<{ pointerX: number; pointerY: number; originX: number; originY: number; moved: boolean } | null>(null);
   // 仅在挂载那一刻判断是否刚撕下，避免之后的重渲染重复播放落纸动画
@@ -80,7 +92,10 @@ export function DeskReceipt({ receipt, t, actions, stacked, onUnstack }: DeskRec
         t={t}
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}
-        onArchive={() => void actions.archiveReceipt(receipt.id)}
+        onToggleTranslucent={() => void actions.updateReceipt(receipt.id, { translucent: !receipt.translucent })}
+        onLoadToPrinter={() => onLoadToPrinter(receipt)}
+        onArchive={() => onArchiveWithUndo(receipt)}
+        onDelete={() => onDeleteWithUndo(receipt)}
         onSave={(patch) => void actions.updateReceipt(receipt.id, patch)}
       />
     </div>

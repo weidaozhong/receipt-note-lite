@@ -32,6 +32,8 @@ export type ShortcutActionId = 'togglePrinter' | 'toggleAllNotes' | 'printOrTear
 
 export type ShortcutMap = Record<ShortcutActionId, string>;
 
+export type CloseActionId = 'tray' | 'exit';
+
 export interface ReceiptItem {
   /** 唯一标识 */
   id: string;
@@ -63,6 +65,8 @@ export interface ReceiptItem {
   showBarcode: boolean;
   /** 是否置顶显示在其他窗口上方 */
   pinned: boolean;
+  /** 是否开启半透明（悬停时自动恢复不透明） */
+  translucent?: boolean;
   /** 是否已归档 */
   archived: boolean;
   /** 桌面位置 X 坐标 */
@@ -94,6 +98,9 @@ export interface AppSettings {
   printerPinned: boolean;
   stackedMode: boolean;
   autostart: boolean;
+  defaultPinNewNote: boolean;
+  closeAction: CloseActionId;
+  onboardingDismissed: boolean;
   shortcuts: ShortcutMap;
 }
 
