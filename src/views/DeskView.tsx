@@ -144,7 +144,14 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
           }}
           onArchiveWithUndo={handleArchiveWithUndo}
           onDeleteWithUndo={handleDeleteWithUndo}
-          onLoadToPrinter={(item) => void emitLoadDraft({ title: item.title, content: item.content, format: item.format })}
+          onLoadToPrinter={(item) =>
+            void emitLoadDraft({
+              title: item.title,
+              content: item.content,
+              images: item.images,
+              format: item.format,
+            })
+          }
         />
       ))}
 

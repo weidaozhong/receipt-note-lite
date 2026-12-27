@@ -1,9 +1,22 @@
-import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type CSSProperties,
+  type DragEvent as ReactDragEvent,
+  type MouseEvent as ReactMouseEvent,
+  type PointerEvent as ReactPointerEvent,
+  type RefObject,
+} from 'react';
 import {
   AlertTriangle,
   Archive,
   ArchiveRestore,
   CornerUpLeft,
+  Image as ImageIcon,
+  ImagePlus,
   Layers,
   Minus,
   Pin,
@@ -22,17 +35,21 @@ import type { AppSettings, ListFormatId, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, TEXT_SIZE_PX } from '../constants/themes';
 import {
+  applyFormatToSelection,
+  detectFormatAtCursor,
   formatReceiptDateTime,
   formatReceiptShortDateTime,
   formatSerialNumber,
   generateBarcodeBars,
-  getLinePrefix,
+  handleListEnterKey,
   parseReceiptLines,
 } from '../utils/format';
+import { MAX_RECEIPT_IMAGES } from '../utils/image-attach';
 import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
 import { FormatPicker } from './FormatPicker';
 import { CutterBar } from './CutterBar';
-import { ReceiptAccent } from './ReceiptAccent';
+import { AccentOptionIcon, ReceiptAccent } from './ReceiptAccent';
+import { ReceiptImage } from './ReceiptImage';
 
 export type PrinterTab = 'new' | 'open';
 export type PrintPhase = 'idle' | 'feeding' | 'ready' | 'handoff';
@@ -42,9 +59,11 @@ interface PrinterProps {
   settings: AppSettings;
   nextSerial: number;
   phase: PrintPhase;
+  sideFeedActive?: boolean;
   activeTab: PrinterTab;
   title: string;
   content: string;
+  images: string[];
   canUndoClear: boolean;
   format: ListFormatId;
   activeReceipts: ReceiptItem[];
@@ -56,9 +75,12 @@ interface PrinterProps {
   onTabChange: (tab: PrinterTab) => void;
   onTitleChange: (value: string) => void;
   onContentChange: (value: string) => void;
+  onAddImages: (files: FileList | File[]) => void;
+  onRemoveImage: (index: number) => void;
   onClearDraft: () => void;
   onUndoClearDraft: () => void;
   onFormatChange: (format: ListFormatId) => void;
+  onExpandedChange?: (expanded: boolean) => void;
   onPrint: () => void;
   onTear: () => void;
   onRetract: () => void;
@@ -72,6 +94,7 @@ interface PrinterProps {
   onLoadReceipt: (receipt: ReceiptItem) => void;
   onArchiveReceipt: (id: string) => void;
   onRestoreReceipt: (id: string) => void;
+  onToggleArchivePin: (id: string) => Promise<'pinned' | 'unpinned' | 'limit'>;
   onDeleteReceipt: (id: string) => void;
   onClearArchived: () => void;
   onBrandPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -91,8 +114,11 @@ const WIDTH_MODEL_CODE = {
   wide: 'MINI-80',
 } as const;
 
+const DEFAULT_EDITOR_H = 86;
+const OPEN_PANE_OFFSET = 148;
+
 /**
- * 复古热敏打印机机身：顶部「新建 / 打开」双页签、实时字数状态、清空键、所见即所得纸槽与切刀
+ * 复古热敏打印机机身：顶部「新建 / 打开」双页签、混排编辑器、图文附件、下拉调高与归档置顶
  */
 export function Printer(props: PrinterProps) {
   const {
@@ -100,25 +126,30 @@ export function Printer(props: PrinterProps) {
     settings,
     nextSerial,
     phase,
+    sideFeedActive,
     activeTab,
     title,
     content,
+    images,
     canUndoClear,
     format,
     activeReceipts,
     archivedReceipts,
     settingsOpen,
     textareaRef,
+    onExpandedChange,
   } = props;
 
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
   const paper = PAPER_THEMES[settings.paperColor] ?? PAPER_THEMES.thermal;
-  const canPrint = content.trim().length > 0 && phase !== 'feeding' && phase !== 'handoff';
-  const hasDraft = title.length > 0 || content.length > 0;
-  const gutterRef = useRef<HTMLDivElement | null>(null);
+  const canPrint = (content.trim().length > 0 || images.length > 0) && phase !== 'feeding' && phase !== 'handoff';
+  const hasDraft = title.length > 0 || content.length > 0 || images.length > 0;
   const printerRef = useRef<HTMLElement | null>(null);
   const bayRef = useRef<HTMLDivElement | null>(null);
   const editorRowRef = useRef<HTMLDivElement | null>(null);
+  const openPaneRef = useRef<HTMLDivElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pinLimitTimerRef = useRef<number>(0);
   const resizeDragRef = useRef<{
     axis: 'x' | 'y' | 'xy';
     startX: number;
@@ -128,13 +159,22 @@ export function Printer(props: PrinterProps) {
     currentW: number;
     currentH: number;
   } | null>(null);
+
   const [customPrinterWidth, setCustomPrinterWidth] = useState<number | null>(null);
   const [customEditorHeight, setCustomEditorHeight] = useState<number | null>(null);
   const [resizingAxis, setResizingAxis] = useState<'x' | 'y' | 'xy' | null>(null);
+  const [dragOverImage, setDragOverImage] = useState(false);
+  const [archivePinLimitTip, setArchivePinLimitTip] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<
     { kind: 'single'; id: string; label: string } | { kind: 'clear-archived' } | null
   >(null);
   const [openQuery, setOpenQuery] = useState('');
+
+  useEffect(() => () => window.clearTimeout(pinLimitTimerRef.current), []);
+
+  useEffect(() => {
+    onExpandedChange?.(customEditorHeight !== null && customEditorHeight > 140);
+  }, [customEditorHeight, onExpandedChange]);
 
   const applyLiveSize = (width: number | null, height: number | null) => {
     const column = printerRef.current?.parentElement;
@@ -147,8 +187,11 @@ export function Printer(props: PrinterProps) {
       else bayRef.current.style.removeProperty('--well-editor-h');
     }
     if (printerRef.current) {
-      if (height !== null) printerRef.current.style.setProperty('--open-pane-h', `${Math.max(226, height + 138)}px`);
-      else printerRef.current.style.removeProperty('--open-pane-h');
+      if (height !== null) {
+        printerRef.current.style.setProperty('--open-pane-h', `${Math.max(226, height + OPEN_PANE_OFFSET)}px`);
+      } else {
+        printerRef.current.style.removeProperty('--open-pane-h');
+      }
     }
   };
 
@@ -158,12 +201,33 @@ export function Printer(props: PrinterProps) {
     applyLiveSize(null, null);
   };
 
+  const handleBlankDoubleClick = (event: ReactMouseEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement;
+    if (target.closest('button, input, textarea, [role="tab"]')) return;
+    if (customPrinterWidth !== null || customEditorHeight !== null) {
+      resetCustomSize();
+    }
+  };
+
   const startResize = (axis: 'x' | 'y' | 'xy') => (event: ReactPointerEvent<HTMLDivElement>) => {
     event.preventDefault();
     event.stopPropagation();
-    event.currentTarget.setPointerCapture(event.pointerId);
-    const currentW = customPrinterWidth ?? Math.round(printerRef.current?.getBoundingClientRect().width ?? 336);
-    const currentH = customEditorHeight ?? Math.round(editorRowRef.current?.getBoundingClientRect().height ?? 86);
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成事件或已释放指针时忽略捕获异常
+    }
+    const effectiveZoom = Math.max(0.5, settings.scale * 0.9);
+    const currentW =
+      customPrinterWidth ?? Math.round((printerRef.current?.getBoundingClientRect().width ?? 336 * effectiveZoom) / effectiveZoom);
+    const measuredH =
+      activeTab === 'new'
+        ? Math.round((editorRowRef.current?.getBoundingClientRect().height ?? DEFAULT_EDITOR_H * effectiveZoom) / effectiveZoom)
+        : Math.max(
+            DEFAULT_EDITOR_H,
+            Math.round((openPaneRef.current?.getBoundingClientRect().height ?? 240 * effectiveZoom) / effectiveZoom - OPEN_PANE_OFFSET),
+          );
+    const currentH = customEditorHeight ?? measuredH;
     resizeDragRef.current = {
       axis,
       startX: event.clientX,
@@ -179,16 +243,21 @@ export function Printer(props: PrinterProps) {
   const handleResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const drag = resizeDragRef.current;
     if (!drag) return;
+    const effectiveZoom = Math.max(0.5, settings.scale * 0.9);
     const availW = window.screen?.availWidth || window.innerWidth;
     const availH = window.screen?.availHeight || window.innerHeight;
     const maxW = Math.min(580, Math.max(420, availW - 120));
     const maxH = Math.min(460, Math.max(240, availH - 260));
 
     if (drag.axis === 'x' || drag.axis === 'xy') {
-      drag.currentW = Math.round(Math.min(maxW, Math.max(336, drag.startW + (event.clientX - drag.startX))));
+      drag.currentW = Math.round(
+        Math.min(maxW, Math.max(336, drag.startW + (event.clientX - drag.startX) / effectiveZoom)),
+      );
     }
     if (drag.axis === 'y' || drag.axis === 'xy') {
-      drag.currentH = Math.round(Math.min(maxH, Math.max(84, drag.startH + (event.clientY - drag.startY))));
+      drag.currentH = Math.round(
+        Math.min(maxH, Math.max(84, drag.startH + (event.clientY - drag.startY) / effectiveZoom)),
+      );
     }
     applyLiveSize(
       drag.axis === 'y' ? customPrinterWidth : drag.currentW,
@@ -209,24 +278,80 @@ export function Printer(props: PrinterProps) {
     applyLiveSize(nextW, nextH);
   };
 
+  const syncCursorFormat = (target?: HTMLTextAreaElement | null) => {
+    const el = target ?? textareaRef.current;
+    if (!el) return;
+    const detected = detectFormatAtCursor(el.value, el.selectionStart ?? el.value.length);
+    if (detected !== format) {
+      props.onFormatChange(detected);
+    }
+  };
+
+  const handleApplyFormat = (targetFormat: ListFormatId) => {
+    const el = textareaRef.current;
+    const selStart = el ? (el.selectionStart ?? content.length) : content.length;
+    const selEnd = el ? (el.selectionEnd ?? content.length) : content.length;
+    const result = applyFormatToSelection(content, selStart, selEnd, targetFormat);
+    props.onContentChange(result.content);
+    props.onFormatChange(targetFormat);
+    requestAnimationFrame(() => {
+      if (!textareaRef.current) return;
+      textareaRef.current.focus();
+      textareaRef.current.setSelectionRange(result.selectionStart, result.selectionEnd);
+    });
+  };
+
+  const handleWellPaste = (event: ReactClipboardEvent<HTMLElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      props.onAddImages(imageFiles);
+    }
+  };
+
+  const handleWellDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    const hasFile = Array.from(event.dataTransfer.types).includes('Files');
+    if (!hasFile) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!dragOverImage) setDragOverImage(true);
+  };
+
+  const handleWellDrop = (event: ReactDragEvent<HTMLDivElement>) => {
+    setDragOverImage(false);
+    if (!event.dataTransfer.files || event.dataTransfer.files.length === 0) return;
+    const imageFiles = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    props.onAddImages(imageFiles);
+  };
+
   const wellSerial = phase === 'idle' ? nextSerial : nextSerial + 1;
   const previewBars = useMemo(() => generateBarcodeBars(wellSerial, 37), [wellSerial]);
   const liveDateLabel = useMemo(() => formatReceiptDateTime(Date.now()), [wellSerial, settings.showDateTime]);
-
-  const lines = useMemo(() => (content.length > 0 ? content.split('\n') : ['']), [content]);
-  const isGhostLines = content.length === 0;
   const hasSticker = settings.accent.startsWith('sticker-');
 
-  // 实时字数与行数统计（参考快记卡片底栏「0 字 · 空」的即时反馈）
   const statusSummary = useMemo(() => {
     const cleanChars = (title + content).replace(/\s/g, '').length;
-    if (cleanChars === 0) return t.charEmpty;
+    const imgPart = images.length > 0 ? `${images.length} 图` : '';
+    if (cleanChars === 0 && !imgPart) return t.charEmpty;
     const nonEmptyLines = content.split('\n').filter((line) => line.trim().length > 0).length;
-    if (nonEmptyLines > 1) {
-      return `${cleanChars} ${t.charUnit} · ${nonEmptyLines} ${t.lineUnit}`;
+    const parts: string[] = [];
+    if (cleanChars > 0) {
+      parts.push(`${cleanChars} ${t.charUnit}`);
+      if (nonEmptyLines > 1) parts.push(`${nonEmptyLines} ${t.lineUnit}`);
     }
-    return `${cleanChars} ${t.charUnit}`;
-  }, [content, t.charEmpty, t.charUnit, t.lineUnit, title]);
+    if (imgPart) parts.push(imgPart);
+    return parts.join(' · ');
+  }, [content, images.length, t.charEmpty, t.charUnit, t.lineUnit, title]);
 
   const totalCount = activeReceipts.length + archivedReceipts.length;
   const closeTooltip =
@@ -251,15 +376,26 @@ export function Printer(props: PrinterProps) {
     '--well-muted': paper.inkMuted,
     '--well-divider': paper.divider,
     '--well-font': FONT_FAMILY_CSS[settings.fontFamily] ?? FONT_FAMILY_CSS.mono,
-    '--well-size': `${TEXT_SIZE_PX[settings.textSize] ?? 13.5}px`,
+    '--well-size': `${TEXT_SIZE_PX[settings.textSize] ?? 15.5}px`,
     '--well-sheet-width': WELL_WIDTH_RATIO[settings.receiptWidth] ?? '91%',
+    ...(customEditorHeight !== null ? { '--open-pane-h': `${Math.max(226, customEditorHeight + OPEN_PANE_OFFSET)}px` } : {}),
   } as CSSProperties;
 
   const ledState = phase === 'feeding' ? 'is-busy' : phase === 'ready' ? 'is-ready' : '';
-  let nonEmptyIdx = -1;
 
   const sortedActive = useMemo(() => [...activeReceipts].sort((a, b) => b.updatedAt - a.updatedAt), [activeReceipts]);
-  const sortedArchived = useMemo(() => [...archivedReceipts].sort((a, b) => b.updatedAt - a.updatedAt), [archivedReceipts]);
+  const sortedArchived = useMemo(
+    () =>
+      [...archivedReceipts].sort((a, b) => {
+        const pinDiff = (b.archivePinned ? 1 : 0) - (a.archivePinned ? 1 : 0);
+        if (pinDiff !== 0) return pinDiff;
+        if (a.archivePinned && b.archivePinned) {
+          return (b.archivePinnedAt ?? 0) - (a.archivePinnedAt ?? 0);
+        }
+        return b.updatedAt - a.updatedAt;
+      }),
+    [archivedReceipts],
+  );
   const normalizedQuery = openQuery.trim().toLowerCase();
   const filteredActive = useMemo(
     () =>
@@ -283,6 +419,15 @@ export function Printer(props: PrinterProps) {
   );
   const showOpenSearch = totalCount >= 4 || normalizedQuery.length > 0;
 
+  const handleToggleArchivePinClick = async (id: string) => {
+    const result = await props.onToggleArchivePin(id);
+    if (result === 'limit') {
+      setArchivePinLimitTip(true);
+      window.clearTimeout(pinLimitTimerRef.current);
+      pinLimitTimerRef.current = window.setTimeout(() => setArchivePinLimitTip(false), 2400);
+    }
+  };
+
   return (
     <section
       ref={printerRef}
@@ -295,6 +440,7 @@ export function Printer(props: PrinterProps) {
         onPointerDown={props.onBrandPointerDown}
         onPointerMove={props.onBrandPointerMove}
         onPointerUp={props.onBrandPointerUp}
+        onDoubleClick={handleBlankDoubleClick}
       >
         <div className="printer__nav" role="tablist">
           <span className={`printer__led ${ledState}`} aria-hidden="true" />
@@ -392,7 +538,13 @@ export function Printer(props: PrinterProps) {
             className={`printer__bay ${customEditorHeight !== null || resizingAxis === 'y' || resizingAxis === 'xy' ? 'is-resized' : ''}`}
             style={customEditorHeight !== null ? ({ '--well-editor-h': `${customEditorHeight}px` } as CSSProperties) : undefined}
           >
-            <div className={`printer__well ${hasSticker ? 'has-sticker' : ''}`}>
+            <div
+              className={`printer__well ${hasSticker ? 'has-sticker' : ''} ${dragOverImage ? 'is-drop-target' : ''}`}
+              onPaste={handleWellPaste}
+              onDragOver={handleWellDragOver}
+              onDragLeave={() => setDragOverImage(false)}
+              onDrop={handleWellDrop}
+            >
               <ReceiptAccent accent={settings.accent} compact />
 
               {settings.showDateTime && (
@@ -421,30 +573,7 @@ export function Printer(props: PrinterProps) {
                 }}
               />
 
-              <div ref={editorRowRef} className={`printer__editor-row ${format !== 'plain' ? 'has-gutter' : ''}`}>
-                {format !== 'plain' && (
-                  <div ref={gutterRef} className={`printer__gutter ${isGhostLines ? 'is-ghost' : ''}`} aria-hidden="true">
-                    {lines.map((line, index) => {
-                      const hasText = isGhostLines || line.trim().length > 0;
-                      if (!hasText) {
-                        return <span key={index} className="printer__gutter-line" />;
-                      }
-                      nonEmptyIdx += 1;
-                      if (format === 'checklist') {
-                        return (
-                          <span key={index} className="printer__gutter-line">
-                            <span className="printer__gutter-box" />
-                          </span>
-                        );
-                      }
-                      return (
-                        <span key={index} className="printer__gutter-line">
-                          {getLinePrefix(format, nonEmptyIdx)}
-                        </span>
-                      );
-                    })}
-                  </div>
-                )}
+              <div ref={editorRowRef} className="printer__editor-row">
                 <textarea
                   ref={textareaRef}
                   className="printer__textarea"
@@ -453,12 +582,18 @@ export function Printer(props: PrinterProps) {
                   maxLength={2000}
                   placeholder={t.contentPlaceholder}
                   spellCheck={false}
-                  onScroll={(event) => {
-                    if (gutterRef.current) {
-                      gutterRef.current.scrollTop = event.currentTarget.scrollTop;
+                  onSelect={(event) => syncCursorFormat(event.currentTarget)}
+                  onClick={(event) => syncCursorFormat(event.currentTarget)}
+                  onKeyUp={(event) => syncCursorFormat(event.currentTarget)}
+                  onFocus={(event) => syncCursorFormat(event.currentTarget)}
+                  onChange={(event) => {
+                    const nextVal = event.target.value;
+                    props.onContentChange(nextVal);
+                    const detected = detectFormatAtCursor(nextVal, event.target.selectionStart ?? nextVal.length);
+                    if (detected !== format) {
+                      props.onFormatChange(detected);
                     }
                   }}
-                  onChange={(event) => props.onContentChange(event.target.value)}
                   onKeyDown={(event) => {
                     if (matchesShortcut(event.nativeEvent, settings.shortcuts.printOrTear)) {
                       event.preventDefault();
@@ -467,10 +602,52 @@ export function Printer(props: PrinterProps) {
                       } else if (phase === 'ready') {
                         props.onTear();
                       }
+                      return;
+                    }
+                    if (
+                      event.key === 'Enter' &&
+                      !event.ctrlKey &&
+                      !event.metaKey &&
+                      !event.shiftKey &&
+                      !event.altKey &&
+                      !event.nativeEvent.isComposing
+                    ) {
+                      const el = event.currentTarget;
+                      const next = handleListEnterKey(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+                      if (next) {
+                        event.preventDefault();
+                        props.onContentChange(next.content);
+                        const detected = detectFormatAtCursor(next.content, next.cursor);
+                        if (detected !== format) props.onFormatChange(detected);
+                        requestAnimationFrame(() => {
+                          textareaRef.current?.setSelectionRange(next.cursor, next.cursor);
+                        });
+                      }
                     }
                   }}
                 />
               </div>
+
+              {images.length > 0 && (
+                <div className="well-images" aria-label={t.addImage}>
+                  {images.map((src, index) => (
+                    <div key={`${index}-${src.slice(-16)}`} className="well-images__item">
+                      <ReceiptImage src={src} className="well-images__thumb" />
+                      <button
+                        type="button"
+                        className="well-images__remove"
+                        onClick={() => props.onRemoveImage(index)}
+                        title={t.removeImage}
+                        aria-label={t.removeImage}
+                      >
+                        <X size={10} strokeWidth={2.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {dragOverImage && <div className="well-drop-hint">{t.imageDropHint}</div>}
 
               {settings.showBarcode && (
                 <div className="printer__well-barcode" aria-hidden="true">
@@ -500,12 +677,40 @@ export function Printer(props: PrinterProps) {
           </div>
 
           <div className="printer__formats">
-            <FormatPicker value={format} t={t} onChange={props.onFormatChange} />
+            <div className="printer__format-bar">
+              <div className="printer__format-main">
+                <FormatPicker value={format} t={t} onChange={handleApplyFormat} />
+              </div>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept="image/*"
+                multiple
+                hidden
+                onChange={(event) => {
+                  if (event.target.files && event.target.files.length > 0) {
+                    props.onAddImages(event.target.files);
+                  }
+                  event.target.value = '';
+                }}
+              />
+              <button
+                type="button"
+                className={`well-img-btn ${images.length > 0 ? 'has-images' : ''}`}
+                disabled={images.length >= MAX_RECEIPT_IMAGES}
+                onClick={() => fileInputRef.current?.click()}
+                title={images.length >= MAX_RECEIPT_IMAGES ? t.imageLimitHint : t.addImage}
+                aria-label={t.addImage}
+              >
+                <ImagePlus size={14} strokeWidth={1.9} />
+                {images.length > 0 && <span className="well-img-btn__count">{images.length}</span>}
+              </button>
+            </div>
           </div>
 
-          <div className="printer__deck">
+          <div className="printer__deck" onDoubleClick={handleBlankDoubleClick}>
             <div className="printer__deck-info">
-              {phase === 'ready' ? (
+              {phase === 'ready' && !sideFeedActive ? (
                 <button
                   type="button"
                   className="clear-draft-btn clear-draft-btn--retract"
@@ -516,7 +721,9 @@ export function Printer(props: PrinterProps) {
                   <span>{t.retractPaper}</span>
                 </button>
               ) : (
-                <span className="printer__status">{statusSummary}</span>
+                <span className="printer__status">
+                  {phase === 'ready' && sideFeedActive ? t.sideFeedReady : statusSummary}
+                </span>
               )}
             </div>
 
@@ -549,207 +756,283 @@ export function Printer(props: PrinterProps) {
           </div>
         </>
       ) : (
-        <div className="printer__open-pane">
-          {totalCount === 0 ? (
-            <div className="open-empty">
-              <p>{t.openEmpty}</p>
-              <button type="button" className="open-empty__btn" onClick={() => props.onTabChange('new')}>
-                {t.openGoNew}
-              </button>
-            </div>
-          ) : (
-            <>
-              {showOpenSearch && (
-                <div className="open-search">
-                  <Search size={12} strokeWidth={2} className="open-search__icon" aria-hidden="true" />
-                  <input
-                    className="open-search__input"
-                    value={openQuery}
-                    placeholder={t.openSearchPlaceholder}
-                    onChange={(event) => setOpenQuery(event.target.value)}
-                  />
-                  {openQuery && (
-                    <button
-                      type="button"
-                      className="open-search__clear"
-                      onClick={() => setOpenQuery('')}
-                      aria-label={t.clearDraft}
-                    >
-                      <X size={11} strokeWidth={2.2} />
-                    </button>
-                  )}
-                </div>
-              )}
-              {filteredActive.length === 0 && filteredArchived.length === 0 ? (
-                <div className="open-empty">
-                  <p>{t.openNoMatch}</p>
-                </div>
-              ) : (
-                <div className="open-scroll">
-                  {filteredActive.length > 0 && (
-                    <div className="open-group">
-                      <div className="open-group__head">
-                        <span>{t.openActiveGroup}</span>
-                        <span>{filteredActive.length}</span>
-                      </div>
-                      <ul className="open-list">
-                        {filteredActive.map((item) => {
-                      const firstLine = parseReceiptLines(item.content).find((l) => l.text.trim())?.text ?? '';
-                      const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
-                      return (
-                        <li key={item.id} className="open-item">
-                          <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
-                          <button
-                            type="button"
-                            className="open-item__body"
-                            onClick={() => props.onFocusReceipt(item.id)}
-                            title={t.focusNote}
-                          >
-                            <div className="archive-item__title">{item.title.trim() || firstLine || '—'}</div>
-                            <div className="archive-item__meta">
-                              {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
-                            </div>
-                          </button>
-                          <div className="archive-item__actions">
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              onClick={() => props.onLoadReceipt(item)}
-                              title={t.loadToPrinter}
-                              aria-label={t.loadToPrinter}
-                            >
-                              <CornerUpLeft size={13} strokeWidth={1.9} />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
-                              onClick={() => props.onArchiveReceipt(item.id)}
-                              title={t.archiveNote}
-                              aria-label={t.archiveNote}
-                            >
-                              <Archive size={13} strokeWidth={1.9} />
-                            </button>
-                            <button
-                              type="button"
-                              className={`icon-btn icon-btn--danger ${pendingDelete?.kind === 'single' && pendingDelete.id === item.id ? 'is-confirming' : ''}`}
-                              onClick={() =>
-                                setPendingDelete({
-                                  kind: 'single',
-                                  id: item.id,
-                                  label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
-                                })
-                              }
-                              title={t.deleteNote}
-                              aria-label={t.deleteNote}
-                            >
-                              <Trash2 size={13} strokeWidth={1.9} />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-
-              {filteredArchived.length > 0 && (
-                <div className="open-group">
-                  <div className="open-group__head">
-                    <span>
-                      {t.openArchivedGroup} ({filteredArchived.length})
-                    </span>
-                    {!normalizedQuery && sortedArchived.length > 1 && (
+        <>
+          <div ref={openPaneRef} className="printer__open-pane">
+            {totalCount === 0 ? (
+              <div className="open-empty">
+                <p>{t.openEmpty}</p>
+                <button type="button" className="open-empty__btn" onClick={() => props.onTabChange('new')}>
+                  {t.openGoNew}
+                </button>
+              </div>
+            ) : (
+              <>
+                {showOpenSearch && (
+                  <div className="open-search">
+                    <Search size={12} strokeWidth={2} className="open-search__icon" aria-hidden="true" />
+                    <input
+                      className="open-search__input"
+                      value={openQuery}
+                      placeholder={t.openSearchPlaceholder}
+                      onChange={(event) => setOpenQuery(event.target.value)}
+                    />
+                    {openQuery && (
                       <button
                         type="button"
-                        className={`archive-clear-btn ${pendingDelete?.kind === 'clear-archived' ? 'is-confirming' : ''}`}
-                        onClick={() => setPendingDelete({ kind: 'clear-archived' })}
+                        className="open-search__clear"
+                        onClick={() => setOpenQuery('')}
+                        aria-label={t.clearDraft}
                       >
-                        {t.clearArchive}
+                        <X size={11} strokeWidth={2.2} />
                       </button>
                     )}
                   </div>
-                  <ul className="open-list">
-                    {filteredArchived.map((item) => {
-                      const firstLine = parseReceiptLines(item.content).find((l) => l.text.trim())?.text ?? '';
-                      const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
-                      const confirming = pendingDelete?.kind === 'single' && pendingDelete.id === item.id;
-                      return (
-                        <li key={item.id} className="open-item">
-                          <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
-                          <div className="archive-item__main">
-                            <div className="archive-item__title">{item.title.trim() || firstLine || '—'}</div>
-                            <div className="archive-item__meta">
-                              {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
-                            </div>
-                          </div>
-                          <div className="archive-item__actions">
+                )}
+                {filteredActive.length === 0 && filteredArchived.length === 0 ? (
+                  <div className="open-empty">
+                    <p>{t.openNoMatch}</p>
+                  </div>
+                ) : (
+                  <div className="open-scroll">
+                    {filteredActive.length > 0 && (
+                      <div className="open-group">
+                        <div className="open-group__head">
+                          <span>{t.openActiveGroup}</span>
+                          <span>{filteredActive.length}</span>
+                        </div>
+                        <ul className="open-list">
+                          {filteredActive.map((item) => {
+                            const firstLine = parseReceiptLines(item.content, item.format).find((l) => l.text.trim())?.text ?? '';
+                            const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
+                            const hasAccent = item.accent !== 'none';
+                            const imgCount = item.images?.length ?? 0;
+                            return (
+                              <li key={item.id} className="open-item">
+                                <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
+                                <button
+                                  type="button"
+                                  className="open-item__body"
+                                  onClick={() => props.onFocusReceipt(item.id)}
+                                  title={t.focusNote}
+                                >
+                                  <div className="open-item__title-row">
+                                    {hasAccent && (
+                                      <span
+                                        className={`open-item__accent accent-chip--${item.accent}`}
+                                        title={t.settings.accentNames[item.accent]}
+                                      >
+                                        <AccentOptionIcon accent={item.accent} />
+                                      </span>
+                                    )}
+                                    <span className="archive-item__title">{item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}</span>
+                                  </div>
+                                  <div className="archive-item__meta">
+                                    {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
+                                    {imgCount > 0 && (
+                                      <span className="open-item__img-tag">
+                                        <ImageIcon size={10} strokeWidth={2} />
+                                        {imgCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                                <div className="archive-item__actions">
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    onClick={() => props.onLoadReceipt(item)}
+                                    title={t.loadToPrinter}
+                                    aria-label={t.loadToPrinter}
+                                  >
+                                    <CornerUpLeft size={13} strokeWidth={1.9} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    onClick={() => props.onArchiveReceipt(item.id)}
+                                    title={t.archiveNote}
+                                    aria-label={t.archiveNote}
+                                  >
+                                    <Archive size={13} strokeWidth={1.9} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`icon-btn icon-btn--danger ${pendingDelete?.kind === 'single' && pendingDelete.id === item.id ? 'is-confirming' : ''}`}
+                                    onClick={() =>
+                                      setPendingDelete({
+                                        kind: 'single',
+                                        id: item.id,
+                                        label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
+                                      })
+                                    }
+                                    title={t.deleteNote}
+                                    aria-label={t.deleteNote}
+                                  >
+                                    <Trash2 size={13} strokeWidth={1.9} />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    {filteredArchived.length > 0 && (
+                      <div className="open-group">
+                        <div className="open-group__head">
+                          <span className="open-group__title">
+                            {t.openArchivedGroup} ({filteredArchived.length})
+                            {archivePinLimitTip && <span className="archive-limit-pill">{t.archivePinLimit}</span>}
+                          </span>
+                          {!normalizedQuery && sortedArchived.length > 1 && (
                             <button
                               type="button"
-                              className="icon-btn"
-                              onClick={() => props.onRestoreReceipt(item.id)}
-                              title={t.restore}
-                              aria-label={t.restore}
+                              className={`archive-clear-btn ${pendingDelete?.kind === 'clear-archived' ? 'is-confirming' : ''}`}
+                              onClick={() => setPendingDelete({ kind: 'clear-archived' })}
                             >
-                              <ArchiveRestore size={13} strokeWidth={1.9} />
+                              {t.clearArchive}
                             </button>
-                            <button
-                              type="button"
-                              className={`icon-btn icon-btn--danger ${confirming ? 'is-confirming' : ''}`}
-                              onClick={() =>
-                                setPendingDelete({
-                                  kind: 'single',
-                                  id: item.id,
-                                  label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
-                                })
-                              }
-                              title={t.deleteForever}
-                              aria-label={t.deleteForever}
-                            >
-                              <Trash2 size={13} strokeWidth={1.9} />
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                </div>
-              )}
-                </div>
-              )}
-              {pendingDelete && (
-                <div className="open-confirm" role="alertdialog" aria-label={t.deleteConfirmTitle}>
-                  <div className="open-confirm__msg">
-                    <AlertTriangle size={13} strokeWidth={2.2} className="open-confirm__icon" aria-hidden="true" />
-                    <span>
-                      {pendingDelete.kind === 'clear-archived'
-                        ? t.clearArchiveConfirmTitle
-                        : `${t.deleteConfirmAction}「${pendingDelete.label}」？`}
-                    </span>
+                          )}
+                        </div>
+                        <ul className="open-list">
+                          {filteredArchived.map((item) => {
+                            const firstLine = parseReceiptLines(item.content, item.format).find((l) => l.text.trim())?.text ?? '';
+                            const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
+                            const confirming = pendingDelete?.kind === 'single' && pendingDelete.id === item.id;
+                            const hasAccent = item.accent !== 'none';
+                            const imgCount = item.images?.length ?? 0;
+                            return (
+                              <li
+                                key={item.id}
+                                className={`open-item ${item.archivePinned ? 'is-archive-pinned' : ''}`}
+                                onContextMenu={(event) => {
+                                  event.preventDefault();
+                                  props.onRestoreReceipt(item.id);
+                                }}
+                              >
+                                <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
+                                <button
+                                  type="button"
+                                  className="open-item__body"
+                                  onClick={() => props.onRestoreReceipt(item.id)}
+                                  title={t.openArchivedHint}
+                                >
+                                  <div className="open-item__title-row">
+                                    {hasAccent && (
+                                      <span
+                                        className={`open-item__accent accent-chip--${item.accent}`}
+                                        title={t.settings.accentNames[item.accent]}
+                                      >
+                                        <AccentOptionIcon accent={item.accent} />
+                                      </span>
+                                    )}
+                                    <span className="archive-item__title">{item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}</span>
+                                  </div>
+                                  <div className="archive-item__meta">
+                                    {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
+                                    {imgCount > 0 && (
+                                      <span className="open-item__img-tag">
+                                        <ImageIcon size={10} strokeWidth={2} />
+                                        {imgCount}
+                                      </span>
+                                    )}
+                                  </div>
+                                </button>
+                                <div className="archive-item__actions">
+                                  <button
+                                    type="button"
+                                    className={`icon-btn ${item.archivePinned ? 'is-pinned' : ''}`}
+                                    onClick={() => void handleToggleArchivePinClick(item.id)}
+                                    title={item.archivePinned ? t.unpinArchive : t.pinArchive}
+                                    aria-label={item.archivePinned ? t.unpinArchive : t.pinArchive}
+                                    aria-pressed={Boolean(item.archivePinned)}
+                                  >
+                                    {item.archivePinned ? <PinOff size={13} strokeWidth={1.9} /> : <Pin size={13} strokeWidth={1.9} />}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="icon-btn"
+                                    onClick={() => props.onRestoreReceipt(item.id)}
+                                    title={t.restore}
+                                    aria-label={t.restore}
+                                  >
+                                    <ArchiveRestore size={13} strokeWidth={1.9} />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className={`icon-btn icon-btn--danger ${confirming ? 'is-confirming' : ''}`}
+                                    onClick={() =>
+                                      setPendingDelete({
+                                        kind: 'single',
+                                        id: item.id,
+                                        label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
+                                      })
+                                    }
+                                    title={t.deleteForever}
+                                    aria-label={t.deleteForever}
+                                  >
+                                    <Trash2 size={13} strokeWidth={1.9} />
+                                  </button>
+                                </div>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
                   </div>
-                  <div className="open-confirm__actions">
-                    <button type="button" className="mini-btn" onClick={() => setPendingDelete(null)}>
-                      {t.cancel}
-                    </button>
-                    <button
-                      type="button"
-                      className="mini-btn mini-btn--danger"
-                      onClick={() => {
-                        if (pendingDelete.kind === 'clear-archived') {
-                          props.onClearArchived();
-                        } else {
-                          props.onDeleteReceipt(pendingDelete.id);
-                        }
-                        setPendingDelete(null);
-                      }}
-                    >
-                      {t.deleteConfirmAction}
-                    </button>
+                )}
+                {pendingDelete && (
+                  <div className="open-confirm" role="alertdialog" aria-label={t.deleteConfirmTitle}>
+                    <div className="open-confirm__msg">
+                      <AlertTriangle size={13} strokeWidth={2.2} className="open-confirm__icon" aria-hidden="true" />
+                      <span>
+                        {pendingDelete.kind === 'clear-archived'
+                          ? t.clearArchiveConfirmTitle
+                          : `${t.deleteConfirmAction}「${pendingDelete.label}」？`}
+                      </span>
+                    </div>
+                    <div className="open-confirm__actions">
+                      <button type="button" className="mini-btn" onClick={() => setPendingDelete(null)}>
+                        {t.cancel}
+                      </button>
+                      <button
+                        type="button"
+                        className="mini-btn mini-btn--danger"
+                        onClick={() => {
+                          if (pendingDelete.kind === 'clear-archived') {
+                            props.onClearArchived();
+                          } else {
+                            props.onDeleteReceipt(pendingDelete.id);
+                          }
+                          setPendingDelete(null);
+                        }}
+                      >
+                        {t.deleteConfirmAction}
+                      </button>
+                    </div>
                   </div>
-                </div>
-              )}
-            </>
-          )}
-        </div>
+                )}
+              </>
+            )}
+          </div>
+
+          <div
+            className={`printer__resizer printer__resizer--open ${resizingAxis === 'y' ? 'is-dragging' : ''} ${customEditorHeight !== null ? 'is-expanded' : ''}`}
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t.resizeEditorHint}
+            title={t.resizeEditorHint}
+            onPointerDown={startResize('y')}
+            onPointerMove={handleResizeMove}
+            onPointerUp={handleResizeUp}
+            onPointerCancel={handleResizeUp}
+            onDoubleClick={resetCustomSize}
+          >
+            <span className="printer__resizer-bar" aria-hidden="true" />
+          </div>
+        </>
       )}
 
       <div className="printer__mouth">

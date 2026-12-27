@@ -16,13 +16,21 @@ export interface DraftPayload {
   title: string;
   content: string;
   format: ReceiptItem['format'];
+  images?: string[];
 }
 
 export const RECEIPT_WINDOW_PREFIX = 'receipt-';
+export const IMAGE_PREVIEW_WINDOW_LABEL = 'image-preview';
+export const LOCAL_IMG_PREFIX = 'local-img://';
 /** 小票悬浮窗四周留白，用于容纳投影与倾斜，避免透明窗口裁掉阴影 */
 export const RECEIPT_WINDOW_PADDING = 18;
 
-export type WindowMode = 'desk' | 'printer' | 'receipt';
+const PREVIEW_IMAGE_CHANGED_EVENT = 'preview-image-changed';
+/** 窗口内图片解码缓存：每张 local-img:// 引用在当前会话只需读盘一次 */
+const imageSrcCache = new Map<string, string>();
+const imageSrcPending = new Map<string, Promise<string | null>>();
+
+export type WindowMode = 'desk' | 'printer' | 'receipt' | 'image-preview';
 
 export interface WindowContext {
   mode: WindowMode;
@@ -45,6 +53,9 @@ export function isTauriRuntime(): boolean {
 export function getWindowContext(): WindowContext {
   if (isTauriRuntime()) {
     const label = getCurrentWindow().label;
+    if (label === IMAGE_PREVIEW_WINDOW_LABEL) {
+      return { mode: 'image-preview', receiptId: null };
+    }
     if (label.startsWith(RECEIPT_WINDOW_PREFIX)) {
       return { mode: 'receipt', receiptId: label.slice(RECEIPT_WINDOW_PREFIX.length) };
     }
@@ -52,6 +63,9 @@ export function getWindowContext(): WindowContext {
   }
   const params = new URLSearchParams(window.location.search);
   const mode = params.get('mode');
+  if (mode === 'image-preview') {
+    return { mode: 'image-preview', receiptId: null };
+  }
   if (mode === 'receipt') {
     return { mode: 'receipt', receiptId: params.get('id') };
   }
@@ -71,10 +85,24 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
   }
   const candidate = raw as Partial<PersistedState>;
   const receipts = Array.isArray(candidate.receipts)
-    ? candidate.receipts.filter(
-        (item): item is ReceiptItem =>
-          !!item && typeof item === 'object' && typeof item.id === 'string' && typeof item.content === 'string',
-      )
+    ? candidate.receipts
+        .filter(
+          (item): item is ReceiptItem =>
+            !!item && typeof item === 'object' && typeof item.id === 'string' && typeof item.content === 'string',
+        )
+        .map((item) => ({
+          ...item,
+          // 统一保持端正水平显示，修复旧版本随机倾角导致的斜切与文字发虚
+          tilt: 0,
+          images: Array.isArray(item.images)
+            ? item.images
+                .filter(
+                  (src): src is string =>
+                    typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith(LOCAL_IMG_PREFIX)),
+                )
+                .slice(0, 4)
+            : undefined,
+        }))
     : fallback.receipts;
   const rawSettings = (candidate.settings && typeof candidate.settings === 'object' ? candidate.settings : {}) as Record<string, unknown>;
   const rawShortcuts = (rawSettings.shortcuts && typeof rawSettings.shortcuts === 'object' ? rawSettings.shortcuts : {}) as Partial<ShortcutMap>;
@@ -143,14 +171,99 @@ export async function loadPersistedState(): Promise<PersistedState> {
 }
 
 /**
- * 写入持久化数据，并在 Tauri 多窗口之间广播同步事件
+ * 将内存中的单张 data URL 图片独立写入本地图片目录，返回轻量 local-img:// 引用并写入缓存
+ */
+async function externalizeImageRef(src: string): Promise<string> {
+  if (!isTauriRuntime() || !src.startsWith('data:image/')) return src;
+  try {
+    const ref = await invoke<string>('save_receipt_image', { dataUrl: src });
+    imageSrcCache.set(ref, src);
+    return ref;
+  } catch {
+    return src;
+  }
+}
+
+/**
+ * 同步读取缓存中的图片 URL（命中时首帧零闪烁）
+ */
+export function getCachedReceiptImageSrc(ref: string): string | null {
+  if (!ref) return null;
+  if (ref.startsWith('data:image/')) return ref;
+  return imageSrcCache.get(ref) ?? null;
+}
+
+/**
+ * 解析小票图片引用（data:image/... 直接返回；local-img:// 从本地图片目录读盘并缓存）
+ */
+export async function resolveReceiptImageSrc(ref: string): Promise<string | null> {
+  if (!ref) return null;
+  if (ref.startsWith('data:image/')) return ref;
+  const cached = imageSrcCache.get(ref);
+  if (cached) return cached;
+  if (!isTauriRuntime() || !ref.startsWith(LOCAL_IMG_PREFIX)) return null;
+
+  const inflight = imageSrcPending.get(ref);
+  if (inflight) return inflight;
+
+  const task = invoke<string>('read_receipt_image', { imageRef: ref })
+    .then((dataUrl) => {
+      imageSrcCache.set(ref, dataUrl);
+      imageSrcPending.delete(ref);
+      return dataUrl;
+    })
+    .catch(() => {
+      imageSrcPending.delete(ref);
+      return null;
+    });
+  imageSrcPending.set(ref, task);
+  return task;
+}
+
+/**
+ * 清理已被删除小票遗留的孤立本地图片文件
+ */
+export async function cleanupUnusedReceiptImages(receipts: ReceiptItem[]): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const referenced: string[] = [];
+  for (const item of receipts) {
+    if (item.images) {
+      for (const img of item.images) {
+        if (img.startsWith(LOCAL_IMG_PREFIX)) referenced.push(img);
+      }
+    }
+  }
+  try {
+    await invoke('cleanup_unused_images', { referenced });
+  } catch {
+    // 忽略清理异常，不影响主流程
+  }
+}
+
+/**
+ * 写入持久化数据（桌面端自动将内联图片独立落盘），并在 Tauri 多窗口之间广播同步事件
  */
 export async function savePersistedState(state: PersistedState): Promise<void> {
-  const serialized = JSON.stringify(state);
-
   if (isTauriRuntime()) {
     try {
-      await invoke('save_state_json', { payload: serialized });
+      let hasExternalized = false;
+      const receipts = await Promise.all(
+        state.receipts.map(async (item) => {
+          if (!item.images || item.images.length === 0) return item;
+          const nextImages = await Promise.all(
+            item.images.map(async (src) => {
+              if (src.startsWith('data:image/')) {
+                hasExternalized = true;
+                return externalizeImageRef(src);
+              }
+              return src;
+            }),
+          );
+          return { ...item, images: nextImages };
+        }),
+      );
+      const compactState = hasExternalized ? { ...state, receipts } : state;
+      await invoke('save_state_json', { payload: JSON.stringify(compactState) });
       await emit(STATE_EVENT, { source: getCurrentWindow().label });
     } catch {
       // 窗口关闭竞态下的瞬时失败可忽略，下次写入会覆盖
@@ -159,7 +272,7 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
   }
 
   try {
-    window.localStorage.setItem(STORAGE_KEY, serialized);
+    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
   } catch {
     // 存储配额不足时静默降级
   }
@@ -252,6 +365,73 @@ export async function resizeCurrentWindow(width: number, height: number): Promis
   if (!isTauriRuntime()) return;
   try {
     await getCurrentWindow().setSize(new LogicalSize(Math.max(80, width), Math.max(60, height)));
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 智能调整主打印机窗口尺寸：靠屏幕右侧向左展开时锚定右边缘，杜绝机身跳动与右侧裁切
+ */
+export async function resizeMainWindowSmart(width: number, height: number, anchorRight: boolean): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('resize_main_window_smart', {
+      width: Math.max(80, width),
+      height: Math.max(60, height),
+      anchorRight,
+    });
+  } catch {
+    await resizeCurrentWindow(width, height);
+  }
+}
+
+/**
+ * 查询主打印机窗口是否紧邻当前显示器右边缘（返回 true 时将设置面板与长小票子窗口切到左侧展开）
+ */
+export async function getMainWindowSidePreference(bodyWidth: number): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  try {
+    return await invoke<boolean>('get_main_window_side_preference', { bodyWidth });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * 打开桌面独立大图预览窗（支持高清查看与另存为原图）
+ */
+export async function openImagePreviewWindow(src: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('open_image_preview_window', { src });
+  } catch {
+    // 忽略
+  }
+}
+
+export async function getPreviewImage(): Promise<string | null> {
+  if (!isTauriRuntime()) return null;
+  try {
+    return await invoke<string | null>('get_preview_image');
+  } catch {
+    return null;
+  }
+}
+
+export async function subscribePreviewImageChanged(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    return await listen(PREVIEW_IMAGE_CHANGED_EVENT, () => handler());
+  } catch {
+    return () => {};
+  }
+}
+
+export async function closeCurrentWindow(): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await getCurrentWindow().close();
   } catch {
     // 忽略
   }

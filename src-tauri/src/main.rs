@@ -5,6 +5,7 @@ use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use serde::Serialize;
@@ -22,17 +23,23 @@ use url::Url;
 const STATE_FILE_NAME: &str = "receipt-state.json";
 const RECEIPT_WINDOW_PREFIX: &str = "receipt-";
 const MAIN_WINDOW_LABEL: &str = "main";
+const IMAGE_PREVIEW_LABEL: &str = "image-preview";
+const LOCAL_IMG_PREFIX: &str = "local-img://";
 const DEFAULT_TOGGLE_PRINTER: &str = "Ctrl+Space";
 const DEFAULT_TOGGLE_ALL_NOTES: &str = "Ctrl+Left";
 const RELEASES_PAGE_URL: &str = "https://github.com/weidaozhong/receipt-note-lite/releases/latest";
-/// 单份状态文件上限，防止异常数据把磁盘写满
-const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
+/// 单份状态文件上限，兼容历史内联图片并防止异常数据写满磁盘
+const MAX_STATE_BYTES: usize = 32 * 1024 * 1024;
+/// 单张小票图片文件上限
+const MAX_SINGLE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
 /// 单张导出 PNG 文件大小上限
 const MAX_EXPORT_PNG_BYTES: usize = 16 * 1024 * 1024;
 
 static ALL_NOTES_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// 记录最近一次成功的更新源索引，下载安装包时优先命中同一畅通线路
 static PREFERRED_UPDATE_ROUTE: AtomicUsize = AtomicUsize::new(0);
+/// 当前在大图预览窗中展示的图片引用（local-img:// 或 data:image/...）
+static PREVIEW_IMAGE_SRC: Mutex<Option<String>> = Mutex::new(None);
 
 /// 海内外多线路签名更新源：每个清单内的安装包下载地址均指向同源域名，避免「查到版本却下不动」
 const UPDATE_ROUTES: &[&str] = &[
@@ -629,6 +636,291 @@ fn open_releases_page() -> Result<(), String> {
     Ok(())
 }
 
+/// 图片独立存储目录（%APPDATA%\com.receiptnote.lite\images），避免多张图片撑大状态 JSON
+fn images_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app.path().app_data_dir().map_err(|e| e.to_string())?.join("images");
+    fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    Ok(dir)
+}
+
+fn is_safe_image_filename(name: &str) -> bool {
+    if !name.starts_with("img-") || name.len() > 64 || name.contains("..") {
+        return false;
+    }
+    let valid_ext = name.ends_with(".webp") || name.ends_with(".png") || name.ends_with(".jpg");
+    valid_ext && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+fn fnv1a_64(bytes: &[u8]) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for &b in bytes {
+        hash ^= b as u64;
+        hash = hash.wrapping_mul(0x0100_0000_01b3);
+    }
+    hash
+}
+
+fn decode_base64(input: &str) -> Result<Vec<u8>, String> {
+    let mut out = Vec::with_capacity(input.len() * 3 / 4);
+    let mut buf: u32 = 0;
+    let mut bits: u8 = 0;
+
+    for byte in input.bytes() {
+        let val = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' => 62,
+            b'/' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return Err("invalid base64 character".into()),
+        };
+        buf = (buf << 6) | (val as u32);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push(((buf >> bits) & 0xff) as u8);
+        }
+    }
+    Ok(out)
+}
+
+fn encode_base64(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    let mut i = 0;
+    while i < bytes.len() {
+        let b0 = bytes[i] as u32;
+        let b1 = if i + 1 < bytes.len() { bytes[i + 1] as u32 } else { 0 };
+        let b2 = if i + 2 < bytes.len() { bytes[i + 2] as u32 } else { 0 };
+        let triple = (b0 << 16) | (b1 << 8) | b2;
+
+        out.push(TABLE[((triple >> 18) & 0x3f) as usize] as char);
+        out.push(TABLE[((triple >> 12) & 0x3f) as usize] as char);
+        if i + 1 < bytes.len() {
+            out.push(TABLE[((triple >> 6) & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if i + 2 < bytes.len() {
+            out.push(TABLE[(triple & 0x3f) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        i += 3;
+    }
+    out
+}
+
+/// 将单张 data URL 图片按内容哈希落盘到独立文件，返回轻量引用 local-img://...
+#[tauri::command]
+fn save_receipt_image(app: AppHandle, data_url: String) -> Result<String, String> {
+    if data_url.starts_with(LOCAL_IMG_PREFIX) {
+        let name = &data_url[LOCAL_IMG_PREFIX.len()..];
+        if is_safe_image_filename(name) {
+            return Ok(data_url);
+        }
+        return Err("invalid image ref".into());
+    }
+    let Some((header, b64)) = data_url.split_once(";base64,") else {
+        return Err("invalid data url".into());
+    };
+    let ext = match header {
+        "data:image/webp" => "webp",
+        "data:image/png" => "png",
+        "data:image/jpeg" | "data:image/jpg" => "jpg",
+        _ => return Err("unsupported image mime".into()),
+    };
+    let bytes = decode_base64(b64)?;
+    if bytes.is_empty() || bytes.len() > MAX_SINGLE_IMAGE_BYTES {
+        return Err("invalid image size".into());
+    }
+
+    let filename = format!("img-{:016x}-{}.{}", fnv1a_64(&bytes), bytes.len(), ext);
+    let path = images_dir(&app)?.join(&filename);
+    if !path.exists() {
+        let tmp = path.with_extension("tmp");
+        fs::write(&tmp, &bytes).map_err(|e| e.to_string())?;
+        fs::rename(&tmp, &path).map_err(|e| e.to_string())?;
+    }
+    Ok(format!("{LOCAL_IMG_PREFIX}{filename}"))
+}
+
+/// 读取独立落盘的小票图片并转为 data URL 供前端渲染与高清导出
+#[tauri::command]
+fn read_receipt_image(app: AppHandle, image_ref: String) -> Result<String, String> {
+    let Some(name) = image_ref.strip_prefix(LOCAL_IMG_PREFIX) else {
+        return Err("invalid image ref prefix".into());
+    };
+    if !is_safe_image_filename(name) {
+        return Err("invalid image filename".into());
+    }
+    let path = images_dir(&app)?.join(name);
+    let bytes = fs::read(&path).map_err(|e| e.to_string())?;
+    let mime = if name.ends_with(".webp") {
+        "image/webp"
+    } else if name.ends_with(".png") {
+        "image/png"
+    } else {
+        "image/jpeg"
+    };
+    Ok(format!("data:{mime};base64,{}", encode_base64(&bytes)))
+}
+
+/// 清理已被删除小票遗留的孤立图片文件，释放本地存储
+#[tauri::command]
+fn cleanup_unused_images(app: AppHandle, referenced: Vec<String>) -> Result<(), String> {
+    let keep: Vec<&str> = referenced
+        .iter()
+        .filter_map(|item| item.strip_prefix(LOCAL_IMG_PREFIX))
+        .filter(|name| is_safe_image_filename(name))
+        .collect();
+    let dir = images_dir(&app)?;
+    let Ok(entries) = fs::read_dir(&dir) else {
+        return Ok(());
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            continue;
+        };
+        if is_safe_image_filename(name) && !keep.iter().any(|k| *k == name) {
+            let _ = fs::remove_file(path);
+        }
+    }
+    Ok(())
+}
+
+/// 打开独立高清大图预览窗口，解决窄小票窗口内图片缩略过小的问题
+#[tauri::command]
+async fn open_image_preview_window(app: AppHandle, src: String) -> Result<(), String> {
+    if let Ok(mut slot) = PREVIEW_IMAGE_SRC.lock() {
+        *slot = Some(src);
+    }
+    if let Some(win) = app.get_webview_window(IMAGE_PREVIEW_LABEL) {
+        let _ = win.emit("preview-image-changed", ());
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+
+    WebviewWindowBuilder::new(&app, IMAGE_PREVIEW_LABEL, WebviewUrl::App("index.html".into()))
+        .title("图片预览 - Receipt Note Lite")
+        .inner_size(780.0, 580.0)
+        .center()
+        .decorations(false)
+        .transparent(true)
+        .shadow(false)
+        .resizable(true)
+        .maximizable(false)
+        .minimizable(false)
+        .always_on_top(true)
+        .visible(true)
+        .build()
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[tauri::command]
+fn get_preview_image() -> Option<String> {
+    PREVIEW_IMAGE_SRC.lock().ok().and_then(|slot| slot.clone())
+}
+
+/// 获取指定窗口所在显示器的逻辑边界（left, top, right, bottom）
+fn find_window_monitor(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<(f64, f64, f64, f64)> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| app.primary_monitor().ok().flatten())?;
+    let scale = monitor.scale_factor();
+    let pos = monitor.position();
+    let size = monitor.size();
+    let left = pos.x as f64 / scale;
+    let top = pos.y as f64 / scale;
+    let right = left + size.width as f64 / scale;
+    let bottom = top + size.height as f64 / scale;
+    Some((left, top, right, bottom))
+}
+
+/// 判断主打印机窗口是否靠近显示器右边缘：靠近右侧时，设置面板与长小票子窗口自动改为向左侧展开
+#[tauri::command]
+fn get_main_window_side_preference(app: AppHandle, body_width: f64) -> bool {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return false;
+    };
+    let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) else {
+        return false;
+    };
+    let Some((m_left, _m_top, m_right, _m_bottom)) = find_window_monitor(&app, &window) else {
+        return false;
+    };
+    let win_x = pos.x as f64 / scale;
+    let space_right = m_right - (win_x + body_width);
+    let space_left = win_x - m_left;
+    space_right < 350.0 && space_left > space_right
+}
+
+/// 智能调整主窗口尺寸：支持右边缘锚定（向左展开时打印机机身纹丝不动）并防止任意方向越出显示器边界
+#[tauri::command]
+fn resize_main_window_smart(
+    app: AppHandle,
+    width: f64,
+    height: f64,
+    anchor_right: bool,
+) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
+        return Ok(());
+    };
+    let new_w = width.max(80.0);
+    let new_h = height.max(60.0);
+
+    if let (Ok(pos), Ok(size), Ok(scale), Some((m_left, m_top, m_right, m_bottom))) = (
+        window.outer_position(),
+        window.outer_size(),
+        window.scale_factor(),
+        find_window_monitor(&app, &window),
+    ) {
+        let cur_x = pos.x as f64 / scale;
+        let cur_y = pos.y as f64 / scale;
+        let cur_w = size.width as f64 / scale;
+
+        let desired_x = if anchor_right {
+            cur_x + (cur_w - new_w)
+        } else {
+            cur_x
+        };
+        let max_x = (m_right - new_w - 6.0).max(m_left + 6.0);
+        let next_x = desired_x.clamp(m_left + 6.0, max_x);
+
+        let max_y = (m_bottom - new_h - 6.0).max(m_top + 6.0);
+        let next_y = if cur_y + new_h > m_bottom - 6.0 {
+            cur_y.clamp(m_top + 6.0, max_y)
+        } else {
+            cur_y
+        };
+
+        let moved = (next_x - cur_x).abs() > 0.5 || (next_y - cur_y).abs() > 0.5;
+        if moved && new_w > cur_w {
+            let _ = window.set_position(tauri::LogicalPosition::new(next_x, next_y));
+        }
+        window
+            .set_size(tauri::LogicalSize::new(new_w, new_h))
+            .map_err(|e| e.to_string())?;
+        if moved && new_w <= cur_w {
+            let _ = window.set_position(tauri::LogicalPosition::new(next_x, next_y));
+        }
+        return Ok(());
+    }
+
+    window
+        .set_size(tauri::LogicalSize::new(new_w, new_h))
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
 #[tauri::command]
 fn show_main_printer(app: AppHandle) {
     show_main_window(&app);
@@ -661,6 +953,13 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             load_state_json,
             save_state_json,
+            save_receipt_image,
+            read_receipt_image,
+            cleanup_unused_images,
+            open_image_preview_window,
+            get_preview_image,
+            get_main_window_side_preference,
+            resize_main_window_smart,
             open_receipt_window,
             close_orphan_receipt_windows,
             get_autostart_enabled,
@@ -689,6 +988,14 @@ fn main() {
             }
         })
         .setup(|app| {
+            // 首次安装启动（尚无配置文件）时默认开启 Windows 开机自启；后续尊重用户开关设置
+            let is_first_launch = state_file_path(app.handle())
+                .map(|path| !path.exists())
+                .unwrap_or(false);
+            if is_first_launch {
+                let _ = app.autolaunch().enable();
+            }
+
             let (toggle_printer, toggle_all_notes) = read_saved_global_shortcuts(app.handle());
             let _ = apply_global_shortcuts(app.handle(), &toggle_printer, &toggle_all_notes);
 
@@ -709,8 +1016,9 @@ fn main() {
                 .item(&quit_item)
                 .build()?;
 
+            let tray_tooltip = format!("Receipt Note Lite v{}", app.package_info().version);
             let mut tray = TrayIconBuilder::with_id("main-tray")
-                .tooltip("Receipt Note Lite")
+                .tooltip(&tray_tooltip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(|app, event| match event.id().as_ref() {

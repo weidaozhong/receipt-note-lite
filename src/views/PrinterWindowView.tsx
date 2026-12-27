@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
@@ -9,9 +9,11 @@ import {
   exitApplication,
   getAutostartEnabled,
   getCurrentWindowBounds,
+  getMainWindowSidePreference,
   hideCurrentWindow,
   isTauriRuntime,
   minimizeCurrentWindow,
+  onCurrentWindowMoved,
   setCurrentWindowPinned,
   syncReceiptWindows,
   waitForReceiptWindowReady,
@@ -27,12 +29,24 @@ const HANDOFF_TIMEOUT_MS = 1600;
 const STAGE_PADDING = 22;
 
 /**
- * Tauri 主窗口：透明无边框的打印机本体
+ * Tauri 主窗口：透明无边框的打印机本体，自动感知屏幕右边界并在靠右时向左展开附属面板
  */
 export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const desktop = isTauriRuntime();
-  useAutoWindowSize(rootRef, desktop, undefined, state.settings.scale);
+  const [sideOnLeft, setSideOnLeft] = useState(false);
+
+  const refreshSidePreference = useCallback(async () => {
+    if (!desktop) return;
+    const bodyWidth = Math.round(336 * state.settings.scale * 0.9 + STAGE_PADDING * 2);
+    const preferLeft = await getMainWindowSidePreference(bodyWidth);
+    setSideOnLeft(preferLeft);
+  }, [desktop, state.settings.scale]);
+
+  useAutoWindowSize(rootRef, desktop, undefined, `${state.settings.scale}-${sideOnLeft}`, {
+    smartMain: true,
+    anchorRight: sideOnLeft,
+  });
 
   const active = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
   const activeSignature = active.map((item) => item.id).join('|');
@@ -49,6 +63,28 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
 
   useEffect(() => {
     if (!desktop) return;
+    void refreshSidePreference();
+    let timer = 0;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    void onCurrentWindowMoved(() => {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        if (!disposed) void refreshSidePreference();
+      }, 160);
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [desktop, refreshSidePreference]);
+
+  useEffect(() => {
+    if (!desktop) return;
     void getAutostartEnabled().then((actual) => {
       if (actual !== null && actual !== state.settings.autostart) {
         void actions.updateSettings({ autostart: actual });
@@ -62,7 +98,6 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
       const bounds = await getCurrentWindowBounds();
       let x = (bounds?.x ?? 0) + rect.left - RECEIPT_WINDOW_PADDING;
       let y = (bounds?.y ?? 0) + rect.top - RECEIPT_WINDOW_PADDING;
-      // 连续打印多张小票时自动错位展开，避免严丝合缝叠在同一点让用户以为前几张丢了
       const nearbyCount = activeRef.current.filter((item) => Math.hypot(item.x - x, item.y - y) < 48).length;
       if (nearbyCount > 0) {
         x += nearbyCount * 22;
@@ -77,9 +112,14 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
 
   const toggleStack = useCallback(async () => {
     const bounds = await getCurrentWindowBounds();
-    const anchor = bounds ? { x: bounds.x + bounds.width - 4, y: bounds.y + STAGE_PADDING } : { x: 480, y: 80 };
+    const anchor = bounds
+      ? {
+          x: sideOnLeft ? Math.max(24, bounds.x - 270) : bounds.x + bounds.width - 4,
+          y: bounds.y + STAGE_PADDING,
+        }
+      : { x: 480, y: 80 };
     await actions.toggleStack(anchor);
-  }, [actions]);
+  }, [actions, sideOnLeft]);
 
   const handleCloseWindow = useCallback(() => {
     if (state.settings.closeAction === 'exit') {
@@ -96,6 +136,8 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
         actions={actions}
         t={t}
         isDesktopWindow={desktop}
+        sideOnLeft={sideOnLeft}
+        onBeforeSideOpen={refreshSidePreference}
         onTearOff={handleTearOff}
         onToggleStack={() => void toggleStack()}
         onMinimize={() => void minimizeCurrentWindow()}

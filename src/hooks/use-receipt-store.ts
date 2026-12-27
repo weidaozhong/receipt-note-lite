@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { AppSettings, PersistedState, ReceiptItem } from '../types/receipt';
-import { isTauriRuntime, loadPersistedState, savePersistedState, subscribeStateUpdates } from '../utils/tauri-bridge';
+import {
+  cleanupUnusedReceiptImages,
+  isTauriRuntime,
+  loadPersistedState,
+  savePersistedState,
+  subscribeStateUpdates,
+} from '../utils/tauri-bridge';
 import { toggleChecklistLine } from '../utils/format';
 
 type StateUpdater = (prev: PersistedState) => PersistedState;
@@ -16,6 +22,7 @@ export interface ReceiptStoreActions {
   toggleLine: (id: string, lineIndex: number) => Promise<void>;
   archiveReceipt: (id: string) => Promise<void>;
   restoreReceipt: (id: string) => Promise<void>;
+  toggleArchivePin: (id: string) => Promise<'pinned' | 'unpinned' | 'limit'>;
   restoreDeletedReceipt: (receipt: ReceiptItem) => Promise<void>;
   deleteReceipt: (id: string) => Promise<void>;
   clearArchived: () => Promise<void>;
@@ -107,7 +114,34 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
       archiveReceipt: (id) => commit((prev) => patchReceipt(prev, id, { archived: true, pinned: false })),
 
       restoreReceipt: (id) =>
-        commit((prev) => patchReceipt(prev, id, { archived: false, zIndex: getTopZIndex(prev.receipts) + 1 })),
+        commit((prev) =>
+          patchReceipt(prev, id, {
+            archived: false,
+            archivePinned: false,
+            archivePinnedAt: undefined,
+            zIndex: getTopZIndex(prev.receipts) + 1,
+          }),
+        ),
+
+      toggleArchivePin: async (id) => {
+        let outcome: 'pinned' | 'unpinned' | 'limit' = 'unpinned';
+        await commit((prev) => {
+          const target = prev.receipts.find((item) => item.id === id && item.archived);
+          if (!target) return prev;
+          if (target.archivePinned) {
+            outcome = 'unpinned';
+            return patchReceipt(prev, id, { archivePinned: false, archivePinnedAt: undefined });
+          }
+          const pinnedCount = prev.receipts.filter((item) => item.archived && item.archivePinned).length;
+          if (pinnedCount >= 3) {
+            outcome = 'limit';
+            return prev;
+          }
+          outcome = 'pinned';
+          return patchReceipt(prev, id, { archivePinned: true, archivePinnedAt: Date.now() });
+        });
+        return outcome;
+      },
 
       restoreDeletedReceipt: (receipt) =>
         commit((prev) => {
@@ -122,6 +156,7 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
       deleteReceipt: (id) =>
         commit((prev) => {
           const receipts = prev.receipts.filter((item) => item.id !== id);
+          void cleanupUnusedReceiptImages(receipts);
           return {
             ...prev,
             receipts,
@@ -133,6 +168,7 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
       clearArchived: () =>
         commit((prev) => {
           const receipts = prev.receipts.filter((item) => !item.archived);
+          void cleanupUnusedReceiptImages(receipts);
           return {
             ...prev,
             receipts,
@@ -170,15 +206,14 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
                 homeTilt: item.tilt,
                 x: anchor.x + order * 6,
                 y: anchor.y + order * 8,
-                // 交替的小角度让一摞纸看起来是随手码齐的，而不是机器对齐
-                tilt: (order % 2 === 0 ? -1 : 1) * (0.6 + (order % 3) * 0.5),
+                tilt: 0,
               };
             }
             return {
               ...item,
               x: item.homeX ?? item.x,
               y: item.homeY ?? item.y,
-              tilt: item.homeTilt ?? item.tilt,
+              tilt: 0,
               homeX: undefined,
               homeY: undefined,
               homeTilt: undefined,

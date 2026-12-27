@@ -1,4 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import {
+  useEffect,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
@@ -9,6 +16,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  ImagePlus,
   PencilLine,
   Pin,
   PinOff,
@@ -19,7 +27,16 @@ import type { AccentStyleId, ListFormatId, PaperColorId, ReceiptItem } from '../
 import type { I18nStrings } from '../constants/i18n';
 import { ACCENT_OPTIONS, PAPER_THEMES } from '../constants/themes';
 import { exportReceiptAsPng } from '../utils/export-png';
-import { parseReceiptLines } from '../utils/format';
+import {
+  applyFormatToSelection,
+  detectFormatAtCursor,
+  formatReceiptPlainText,
+  handleListEnterKey,
+  materializeInlineFormat,
+  parseReceiptLines,
+} from '../utils/format';
+import { compressImageFiles, MAX_RECEIPT_IMAGES } from '../utils/image-attach';
+import { isTauriRuntime, openImagePreviewWindow } from '../utils/tauri-bridge';
 import {
   playArchiveSound,
   playCheckSound,
@@ -31,6 +48,8 @@ import {
 import { ReceiptPaper } from './ReceiptPaper';
 import { FormatPicker } from './FormatPicker';
 import { AccentOptionIcon } from './ReceiptAccent';
+import { ReceiptImage } from './ReceiptImage';
+import { ImageLightbox } from './ImageLightbox';
 
 interface ReceiptCardProps {
   receipt: ReceiptItem;
@@ -44,14 +63,14 @@ interface ReceiptCardProps {
   onLoadToPrinter: () => void;
   onArchive: () => void;
   onDelete: () => void;
-  onSave: (patch: Pick<ReceiptItem, 'title' | 'content' | 'format' | 'paperColor' | 'accent'>) => void;
+  onSave: (patch: Pick<ReceiptItem, 'title' | 'content' | 'images' | 'format' | 'paperColor' | 'accent'>) => void;
   onContextMenuOpenChange?: (open: boolean) => void;
 }
 
 const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kraft'];
 
 /**
- * 可交互的桌面小票：纯图标悬停工具条 + 右键菜单（含直接删除/半透明/载入重打）+ 双击原位编辑
+ * 可交互的桌面小票：标题右边缘一键复制 + 悬停工具条 + 右键菜单 + 双击原位混排/图文编辑
  */
 export function ReceiptCard({
   receipt,
@@ -71,16 +90,20 @@ export function ReceiptCard({
   const [draft, setDraft] = useState<{
     title: string;
     content: string;
+    images: string[];
     format: ListFormatId;
     paperColor: PaperColorId;
     accent: AccentStyleId;
   } | null>(null);
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
+  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const copyTimerRef = useRef<number>(0);
   const exportTimerRef = useRef<number>(0);
+  const editorTextareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorFileInputRef = useRef<HTMLInputElement | null>(null);
   const editing = draft !== null;
 
   useEffect(
@@ -135,10 +158,12 @@ export function ReceiptCard({
     playClickSound(soundEnabled);
     setContextMenu(null);
     setDeleteDialogOpen(false);
+    const materialized = materializeInlineFormat(receipt.content, receipt.format);
     setDraft({
       title: receipt.title,
-      content: receipt.content,
-      format: receipt.format,
+      content: materialized,
+      images: receipt.images ? [...receipt.images] : [],
+      format: detectFormatAtCursor(materialized, materialized.length),
       paperColor: receipt.paperColor,
       accent: receipt.accent,
     });
@@ -147,14 +172,60 @@ export function ReceiptCard({
   const commitEdit = () => {
     if (!draft) return;
     const content = draft.content.replace(/\s+$/, '');
-    if (!content.trim()) return;
+    if (!content.trim() && draft.images.length === 0) return;
     playSwitchSound(soundEnabled, true);
-    onSave({ ...draft, title: draft.title.trim(), content });
+    onSave({
+      title: draft.title.trim(),
+      content,
+      images: draft.images.length > 0 ? draft.images : undefined,
+      format: 'plain',
+      paperColor: draft.paperColor,
+      accent: draft.accent,
+    });
     setDraft(null);
   };
 
+  const handleEditAddImages = async (files: FileList | File[]) => {
+    if (!draft) return;
+    const added = await compressImageFiles(files, draft.images.length);
+    if (added.length === 0) return;
+    playClickSound(soundEnabled);
+    setDraft((prev) => (prev ? { ...prev, images: [...prev.images, ...added].slice(0, MAX_RECEIPT_IMAGES) } : prev));
+  };
+
+  const handleEditPaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length > 0) {
+      event.preventDefault();
+      void handleEditAddImages(imageFiles);
+    }
+  };
+
+  const handleEditApplyFormat = (targetFormat: ListFormatId) => {
+    if (!draft) return;
+    playClickSound(soundEnabled);
+    const el = editorTextareaRef.current;
+    const selStart = el ? (el.selectionStart ?? draft.content.length) : draft.content.length;
+    const selEnd = el ? (el.selectionEnd ?? draft.content.length) : draft.content.length;
+    const res = applyFormatToSelection(draft.content, selStart, selEnd, targetFormat);
+    setDraft({ ...draft, content: res.content, format: targetFormat });
+    requestAnimationFrame(() => {
+      if (!editorTextareaRef.current) return;
+      editorTextareaRef.current.focus();
+      editorTextareaRef.current.setSelectionRange(res.selectionStart, res.selectionEnd);
+    });
+  };
+
   const handleToggleLineWithSound = (lineIndex: number) => {
-    const parsed = parseReceiptLines(receipt.content)[lineIndex];
+    const parsed = parseReceiptLines(receipt.content, receipt.format)[lineIndex];
     const nextChecked = parsed ? !parsed.checked : true;
     playCheckSound(soundEnabled, nextChecked);
     onToggleLine(lineIndex);
@@ -187,7 +258,8 @@ export function ReceiptCard({
 
   const handleCopy = async () => {
     setContextMenu(null);
-    const plain = [receipt.title.trim(), receipt.content].filter(Boolean).join('\n');
+    const plain = formatReceiptPlainText(receipt.title, receipt.content, receipt.format);
+    if (!plain) return;
     try {
       await navigator.clipboard.writeText(plain);
       playClickSound(soundEnabled);
@@ -196,6 +268,15 @@ export function ReceiptCard({
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
     } catch {
       // 剪贴板权限受限时静默忽略
+    }
+  };
+
+  const handleImageClick = (src: string) => {
+    playClickSound(soundEnabled);
+    if (isTauriRuntime()) {
+      void openImagePreviewWindow(src);
+    } else {
+      setLightboxSrc(src);
     }
   };
 
@@ -330,32 +411,112 @@ export function ReceiptCard({
         onChange={(event) => setDraft({ ...draft, title: event.target.value })}
       />
       <textarea
+        ref={editorTextareaRef}
         className="receipt-editor__content"
         value={draft.content}
         maxLength={2000}
         rows={Math.min(20, Math.max(4, draft.content.split('\n').length + 1))}
         autoFocus
-        onChange={(event) => setDraft({ ...draft, content: event.target.value })}
+        onPaste={handleEditPaste}
+        onSelect={(event) => {
+          const detected = detectFormatAtCursor(event.currentTarget.value, event.currentTarget.selectionStart ?? 0);
+          if (detected !== draft.format) setDraft({ ...draft, format: detected });
+        }}
+        onClick={(event) => {
+          const detected = detectFormatAtCursor(event.currentTarget.value, event.currentTarget.selectionStart ?? 0);
+          if (detected !== draft.format) setDraft({ ...draft, format: detected });
+        }}
+        onChange={(event) => {
+          const nextVal = event.target.value;
+          const detected = detectFormatAtCursor(nextVal, event.target.selectionStart ?? nextVal.length);
+          setDraft({ ...draft, content: nextVal, format: detected });
+        }}
         onKeyDown={(event) => {
           if ((event.key === 'Enter' || event.key.toLowerCase() === 's') && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             commitEdit();
+            return;
           }
           if (event.key === 'Escape') {
             playClickSound(soundEnabled);
             setDraft(null);
+            return;
+          }
+          if (
+            event.key === 'Enter' &&
+            !event.ctrlKey &&
+            !event.metaKey &&
+            !event.shiftKey &&
+            !event.altKey &&
+            !event.nativeEvent.isComposing
+          ) {
+            const el = event.currentTarget;
+            const next = handleListEnterKey(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
+            if (next) {
+              event.preventDefault();
+              setDraft({
+                ...draft,
+                content: next.content,
+                format: detectFormatAtCursor(next.content, next.cursor),
+              });
+              requestAnimationFrame(() => {
+                editorTextareaRef.current?.setSelectionRange(next.cursor, next.cursor);
+              });
+            }
           }
         }}
       />
-      <FormatPicker
-        value={draft.format}
-        t={t}
-        compact
-        onChange={(format) => {
-          playClickSound(soundEnabled);
-          setDraft({ ...draft, format });
-        }}
-      />
+
+      {draft.images.length > 0 && (
+        <div className="well-images well-images--compact">
+          {draft.images.map((src, index) => (
+            <div key={`${index}-${src.slice(-16)}`} className="well-images__item">
+              <ReceiptImage src={src} className="well-images__thumb" />
+              <button
+                type="button"
+                className="well-images__remove"
+                onClick={() => {
+                  playClickSound(soundEnabled);
+                  setDraft({ ...draft, images: draft.images.filter((_, idx) => idx !== index) });
+                }}
+                title={t.removeImage}
+                aria-label={t.removeImage}
+              >
+                <X size={10} strokeWidth={2.5} />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+
+      <div className="receipt-editor__format-bar">
+        <div className="receipt-editor__format-main">
+          <FormatPicker value={draft.format} t={t} compact onChange={handleEditApplyFormat} />
+        </div>
+        <input
+          ref={editorFileInputRef}
+          type="file"
+          accept="image/*"
+          multiple
+          hidden
+          onChange={(event) => {
+            if (event.target.files && event.target.files.length > 0) {
+              void handleEditAddImages(event.target.files);
+            }
+            event.target.value = '';
+          }}
+        />
+        <button
+          type="button"
+          className={`mini-btn mini-btn--icon ${draft.images.length >= MAX_RECEIPT_IMAGES ? '' : ''}`}
+          disabled={draft.images.length >= MAX_RECEIPT_IMAGES}
+          onClick={() => editorFileInputRef.current?.click()}
+          title={draft.images.length >= MAX_RECEIPT_IMAGES ? t.imageLimitHint : t.addImage}
+          aria-label={t.addImage}
+        >
+          <ImagePlus size={13} strokeWidth={2} />
+        </button>
+      </div>
 
       <div className="receipt-editor__group">
         <div className="receipt-editor__swatches" role="radiogroup">
@@ -397,7 +558,6 @@ export function ReceiptCard({
         </div>
       </div>
 
-      {/* 取消与保存使用纯图标紧凑键，窄 58mm 小票内不拥挤 */}
       <div className="receipt-editor__actions">
         <button
           type="button"
@@ -415,7 +575,7 @@ export function ReceiptCard({
           type="button"
           className="mini-btn mini-btn--icon mini-btn--primary"
           onClick={commitEdit}
-          disabled={!draft.content.trim()}
+          disabled={!draft.content.trim() && draft.images.length === 0}
           title={t.save}
           aria-label={t.save}
         >
@@ -444,6 +604,11 @@ export function ReceiptCard({
           className={`receipt-card ${editing ? 'is-editing' : ''} ${className ?? ''}`}
           style={style}
           onToggleLine={editing ? undefined : handleToggleLineWithSound}
+          onImageClick={editing ? undefined : handleImageClick}
+          onCopyText={editing ? undefined : () => void handleCopy()}
+          copied={copied}
+          copyLabel={t.copyNote}
+          copiedLabel={t.copiedNote}
           bodyOverride={editor || undefined}
           overlay={
             <>
@@ -454,6 +619,16 @@ export function ReceiptCard({
           }
         />
       </div>
+
+      {lightboxSrc && (
+        <ImageLightbox
+          src={lightboxSrc}
+          saveLabel={t.exportPng}
+          savedLabel={t.exportedPng}
+          closeLabel={t.close}
+          onClose={() => setLightboxSrc(null)}
+        />
+      )}
 
       {contextMenu &&
         createPortal(

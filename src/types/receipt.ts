@@ -43,8 +43,10 @@ export interface ReceiptItem {
   title: string;
   /** 正文内容（按换行拆行） */
   content: string;
-  /** 列表排版格式 */
+  /** 列表排版格式（新版默认按行混合解析，此字段兼容旧版小票） */
   format: ListFormatId;
+  /** 附带的图片列表（压缩后的 data URL，最多 4 张） */
+  images?: string[];
   /** 创建时间戳（毫秒） */
   createdAt: number;
   /** 最近修改时间戳（毫秒） */
@@ -69,6 +71,10 @@ export interface ReceiptItem {
   translucent?: boolean;
   /** 是否已归档 */
   archived: boolean;
+  /** 已归档列表自定义置顶（最多 3 条） */
+  archivePinned?: boolean;
+  /** 归档置顶时间戳，用于排序 */
+  archivePinnedAt?: number;
   /** 桌面位置 X 坐标 */
   x: number;
   /** 桌面位置 Y 坐标 */

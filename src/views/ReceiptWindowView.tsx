@@ -128,7 +128,14 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}
         onToggleTranslucent={() => void actions.updateReceipt(receipt.id, { translucent: !receipt.translucent })}
-        onLoadToPrinter={() => void emitLoadDraft({ title: receipt.title, content: receipt.content, format: receipt.format })}
+        onLoadToPrinter={() =>
+          void emitLoadDraft({
+            title: receipt.title,
+            content: receipt.content,
+            images: receipt.images,
+            format: receipt.format,
+          })
+        }
         onArchive={() => void actions.archiveReceipt(receipt.id)}
         onDelete={() => void actions.deleteReceipt(receipt.id)}
         onSave={(patch) => void actions.updateReceipt(receipt.id, patch)}

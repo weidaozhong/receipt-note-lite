@@ -24,6 +24,15 @@ export interface I18nStrings {
   openEmpty: string;
   openGoNew: string;
   focusNote: string;
+  openArchivedHint: string;
+  pinArchive: string;
+  unpinArchive: string;
+  archivePinLimit: string;
+  addImage: string;
+  removeImage: string;
+  imageLimitHint: string;
+  imageDropHint: string;
+  sideFeedReady: string;
   titlePlaceholder: string;
   contentPlaceholder: string;
   printButton: string;
@@ -152,6 +161,15 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     openEmpty: '还没有小票，切回「新建」写下第一条吧。',
     openGoNew: '去新建',
     focusNote: '切到前景',
+    openArchivedHint: '点击或右键恢复查看',
+    pinArchive: '置顶归档',
+    unpinArchive: '取消置顶',
+    archivePinLimit: '最多置顶 3 条',
+    addImage: '添加图片（支持粘贴或拖入，最多 4 张）',
+    removeImage: '移除图片',
+    imageLimitHint: '最多 4 张图',
+    imageDropHint: '松开即可插入图片',
+    sideFeedReady: '长小票已就绪',
     titlePlaceholder: '标题（可选）',
     contentPlaceholder: '写点什么……',
     printButton: '打印',
@@ -311,6 +329,15 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     openEmpty: '還沒有小票，切回「新建」寫下第一條吧。',
     openGoNew: '去新建',
     focusNote: '置於前方',
+    openArchivedHint: '點擊或右鍵恢復查看',
+    pinArchive: '置頂封存',
+    unpinArchive: '取消置頂',
+    archivePinLimit: '最多置頂 3 條',
+    addImage: '插入圖片（支援貼上或拖曳，最多 4 張）',
+    removeImage: '移除圖片',
+    imageLimitHint: '最多 4 張圖',
+    imageDropHint: '放開即可插入圖片',
+    sideFeedReady: '長小票已就緒',
     titlePlaceholder: '標題（選填）',
     contentPlaceholder: '寫點什麼……',
     printButton: '列印',
@@ -470,6 +497,15 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     openEmpty: 'No receipts yet. Switch to New to print your first note.',
     openGoNew: 'New Note',
     focusNote: 'Bring to front',
+    openArchivedHint: 'Click or right-click to open',
+    pinArchive: 'Pin archived note',
+    unpinArchive: 'Unpin archived note',
+    archivePinLimit: 'Up to 3 pinned',
+    addImage: 'Attach image (paste or drop, max 4)',
+    removeImage: 'Remove image',
+    imageLimitHint: 'Max 4 images',
+    imageDropHint: 'Drop image to attach',
+    sideFeedReady: 'Ready to tear',
     titlePlaceholder: 'Title (optional)',
     contentPlaceholder: 'Write something…',
     printButton: 'Print',
@@ -629,6 +665,15 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     openEmpty: 'まだメモがありません。「新規」から最初の 1 枚を印刷できます。',
     openGoNew: '新規作成',
     focusNote: '手前に表示',
+    openArchivedHint: 'クリックまたは右クリックで開く',
+    pinArchive: 'アーカイブ固定',
+    unpinArchive: '固定解除',
+    archivePinLimit: '固定は最大 3 件',
+    addImage: '画像を追加（貼付・ドロップ可、最大 4 枚）',
+    removeImage: '画像を削除',
+    imageLimitHint: '最大 4 枚',
+    imageDropHint: 'ドロップして画像を追加',
+    sideFeedReady: '切り取り準備完了',
     titlePlaceholder: 'タイトル（任意）',
     contentPlaceholder: '何か書く……',
     printButton: '印刷',

@@ -1,19 +1,27 @@
-import { useEffect, type RefObject } from 'react';
-import { resizeCurrentWindow } from '../utils/tauri-bridge';
+import { useEffect, useRef, type RefObject } from 'react';
+import { resizeCurrentWindow, resizeMainWindowSmart } from '../utils/tauri-bridge';
+
+interface AutoWindowSizeOptions {
+  /** 主打印机窗口启用智能边界适配：靠屏幕右侧时锁定右缘向左展开，杜绝右侧裁切 */
+  smartMain?: boolean;
+  anchorRight?: boolean;
+}
 
 /**
  * 让透明无边框窗口始终贴合内容尺寸
  * NOTE: 透明区域在 Windows 上依然会拦截鼠标点击，所以窗口必须随内容收放，不能预留大块空白
- * @param targetRef 需要测量的根元素（应为 width: max-content 的包裹层）
- * @param enabled 仅在 Tauri 窗口模式下启用
- * @param onSized 每次尺寸应用后的回调（例如首次就绪后再显示窗口）
  */
 export function useAutoWindowSize(
   targetRef: RefObject<HTMLElement | null>,
   enabled: boolean,
   onSized?: () => void,
   watchKey?: unknown,
+  options?: AutoWindowSizeOptions,
 ): void {
+  const smartMain = options?.smartMain ?? false;
+  const anchorRightRef = useRef(options?.anchorRight ?? false);
+  anchorRightRef.current = options?.anchorRight ?? false;
+
   useEffect(() => {
     const element = targetRef.current;
     if (!enabled || !element) return;
@@ -30,7 +38,10 @@ export function useAutoWindowSize(
         const key = `${width}x${height}`;
         if (key === lastKey) return;
         lastKey = key;
-        void resizeCurrentWindow(width, height).then(() => onSized?.());
+        const task = smartMain
+          ? resizeMainWindowSmart(width, height, anchorRightRef.current)
+          : resizeCurrentWindow(width, height);
+        void task.then(() => onSized?.());
       });
     };
 
@@ -42,5 +53,5 @@ export function useAutoWindowSize(
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [enabled, targetRef, onSized, watchKey]);
+  }, [enabled, targetRef, onSized, watchKey, smartMain]);
 }
