@@ -562,6 +562,7 @@ export function PrinterStage({
           onFormatChange={(nextFormat) => {
             setFormat(nextFormat);
           }}
+          onFormatButtonClick={() => playClickSound(sound)}
           onExpandedChange={setPrinterExpanded}
           onPrint={() => void handlePrint()}
           onTear={() => void tearCurrent()}

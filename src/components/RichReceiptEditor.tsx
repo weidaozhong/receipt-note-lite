@@ -14,6 +14,7 @@ import { ArrowDown, ArrowUp, X } from 'lucide-react';
 import type { ListFormatId, ReceiptBlock } from '../types/receipt';
 import {
   applyFormatToBlocks,
+  blocksToPlainText,
   computeNumberedLabels,
   createTextBlock,
   pickSmartBatchFormatIds,
@@ -181,16 +182,31 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
       }
     }, [safeBlocks]);
 
-    // 同步当前激活行的格式到工具栏
+    // 同步当前激活行 / 选中范围的格式到工具栏（智能批量跳过标题行时不会误回弹为纯文本）
     useEffect(() => {
       if (!onActiveFormatChange) return;
+      if (selectedIds.size > 0) {
+        const selectedTexts = safeBlocks.filter(
+          (b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text' && selectedIds.has(b.id),
+        );
+        const firstFormatted = selectedTexts.find((b) => b.kind !== 'plain') ?? selectedTexts[0];
+        if (firstFormatted) onActiveFormatChange(firstFormatted.kind);
+        return;
+      }
+      if (!userPickedLine && wholeNoteByDefault) {
+        const firstFormatted = safeBlocks.find(
+          (b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text' && b.kind !== 'plain',
+        );
+        onActiveFormatChange(firstFormatted ? firstFormatted.kind : 'plain');
+        return;
+      }
       const target =
         safeBlocks.find((b) => b.id === activeBlockId && b.type === 'text') ??
         safeBlocks.find((b) => b.type === 'text');
       if (target && target.type === 'text') {
         onActiveFormatChange(target.kind);
       }
-    }, [activeBlockId, onActiveFormatChange, safeBlocks]);
+    }, [activeBlockId, onActiveFormatChange, safeBlocks, selectedIds, userPickedLine, wholeNoteByDefault]);
 
     const focusBlock = useCallback((blockId: string, offset?: number) => {
       setActiveBlockId(blockId);
@@ -227,8 +243,16 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
         const next = applyFormatToBlocks(safeBlocks, textIds, targetFormat, skipLeadIn);
         onChange(next);
         onActiveFormatChange?.(targetFormat);
-        const keepId = activeBlockId ?? Array.from(textIds)[0];
+        // 若当前激活块因是引导标题行被跳过，则把焦点平滑移到第一个实际被格式化的行，避免视觉错位
+        const formattedFirst = next.find(
+          (b) => b.type === 'text' && textIds.has(b.id) && b.kind === targetFormat,
+        );
+        const keepId =
+          activeBlockId && textIds.has(activeBlockId) && next.find((b) => b.id === activeBlockId && b.type === 'text' && b.kind === targetFormat)
+            ? activeBlockId
+            : formattedFirst?.id ?? activeBlockId ?? Array.from(textIds)[0];
         if (keepId) {
+          setActiveBlockId(keepId);
           requestAnimationFrame(() => {
             const el = inputMapRef.current.get(keepId);
             if (el) el.focus();
@@ -432,6 +456,30 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
           event.preventDefault();
           setSelectedIds(new Set(safeBlocks.filter((b) => b.type === 'text').map((b) => b.id)));
         }
+        return;
+      }
+
+      // 多块选中状态下按 Ctrl+C 复制全部选中块文本
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c' && selectedIds.size > 1) {
+        event.preventDefault();
+        const picked = safeBlocks.filter((b) => selectedIds.has(b.id));
+        const plain = blocksToPlainText('', picked);
+        if (plain) void navigator.clipboard?.writeText(plain).catch(() => undefined);
+        return;
+      }
+
+      // 多块选中状态下按 Backspace / Delete 一次性删除全部选中块
+      if ((event.key === 'Backspace' || event.key === 'Delete') && selectedIds.size > 1) {
+        event.preventDefault();
+        const remaining = safeBlocks.filter((b) => !selectedIds.has(b.id));
+        const nextBlocks = remaining.length > 0 ? remaining : [createTextBlock()];
+        const focusTarget = nextBlocks.find((b) => b.type === 'text') ?? nextBlocks[0];
+        setSelectedIds(new Set());
+        if (focusTarget) {
+          pendingFocusRef.current = { blockId: focusTarget.id, offset: 0 };
+          setActiveBlockId(focusTarget.id);
+        }
+        onChange(nextBlocks);
         return;
       }
 

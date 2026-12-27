@@ -806,7 +806,7 @@ html[data-mode='printer'] .paper-output--side:active {
   gap: 3px;
   flex: 1;
   width: 100%;
-  cursor: text;
+  cursor: inherit;
 }
 
 .rich-block {

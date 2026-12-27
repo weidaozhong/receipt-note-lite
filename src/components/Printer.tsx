@@ -75,6 +75,7 @@ interface PrinterProps {
   onClearDraft: () => void;
   onUndoClearDraft: () => void;
   onFormatChange: (format: ListFormatId) => void;
+  onFormatButtonClick?: () => void;
   onExpandedChange?: (expanded: boolean) => void;
   onPrint: () => void;
   onTear: () => void;
@@ -586,7 +587,10 @@ export function Printer(props: PrinterProps) {
                 <FormatPicker
                   value={format}
                   t={t}
-                  onChange={(nextFormat) => editorRef.current?.applyFormat(nextFormat)}
+                  onChange={(nextFormat) => {
+                    props.onFormatButtonClick?.();
+                    editorRef.current?.applyFormat(nextFormat);
+                  }}
                 />
               </div>
               <input

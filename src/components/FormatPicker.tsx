@@ -36,6 +36,7 @@ export function FormatPicker({ value, t, compact, onChange }: FormatPickerProps)
             aria-label={label}
             title={label}
             className={`format-picker__item ${value === id ? 'is-selected' : ''}`}
+            onMouseDown={(event) => event.preventDefault()}
             onClick={() => onChange(id)}
           >
             <Icon size={iconSize} strokeWidth={2} aria-hidden="true" />
