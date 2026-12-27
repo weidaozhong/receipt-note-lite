@@ -48,13 +48,13 @@
 
     <!-- 关键规格指标 -->
     <g transform="translate(0 268)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', sans-serif" font-size="19" font-weight="600" fill="#5C5348">
-      <text x="0" y="0" fill="#231F1A">1.30 MB</text>
-      <text x="84" y="0">安装包</text>
-      <circle cx="156" cy="-6" r="2.5" fill="#B8AC99"/>
-      <text x="172" y="0" fill="#231F1A">3.46 MB</text>
-      <text x="256" y="0">单文件便携版</text>
-      <circle cx="386" cy="-6" r="2.5" fill="#B8AC99"/>
-      <text x="402" y="0">离线本地保存</text>
+      <text x="0" y="0" fill="#231F1A">约 2.2 MB</text>
+      <text x="96" y="0">安装包</text>
+      <circle cx="168" cy="-6" r="2.5" fill="#B8AC99"/>
+      <text x="184" y="0" fill="#231F1A">约 5.4 MB</text>
+      <text x="280" y="0">单文件便携版</text>
+      <circle cx="410" cy="-6" r="2.5" fill="#B8AC99"/>
+      <text x="426" y="0">离线本地保存</text>
     </g>
   </g>
 
