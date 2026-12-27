@@ -58,20 +58,21 @@ export function receiptToBlocks(
 }
 
 /**
- * 计算每个编号块的连续序号（中间插入图片不打断序号连续性）
+ * 计算每个编号块的连续序号：
+ * - 中间插入图片或纯空行（段落留白）不会打断序号连续性
+ * - 遇到非空的非编号文本块（如新段落标题、圆点、清单）才重置为 1.
  */
 export function computeNumberedLabels(blocks: ReceiptBlock[]): Map<string, string> {
   const map = new Map<string, string>();
   let num = 0;
   for (const block of blocks) {
     if (block.type === 'image') continue;
-    if (block.kind === 'numbered' && block.text.trim().length > 0) {
+    if (block.kind === 'numbered') {
       num += 1;
       map.set(block.id, `${num}.`);
-    } else if (block.kind === 'numbered') {
-      // 编辑态中的空编号行也展示顺延序号
-      num += 1;
-      map.set(block.id, `${num}.`);
+    } else if (block.kind === 'plain' && block.text.trim().length === 0) {
+      // 纯空行仅做段落间距留白，不重置编号
+      continue;
     } else {
       num = 0;
     }

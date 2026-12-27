@@ -895,6 +895,7 @@ html[data-mode='printer'] .paper-output--side:active {
   line-height: 1.6;
   line-break: strict;
   word-break: break-word;
+  overflow-wrap: anywhere;
   outline: none;
   user-select: text;
   cursor: text;
@@ -2444,6 +2445,7 @@ html[data-mode='printer'] .paper-output--side:active {
   min-width: 0;
   flex: 1;
   line-break: strict;
+  overflow-wrap: anywhere;
 }
 
 .receipt__check {

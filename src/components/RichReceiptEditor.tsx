@@ -57,7 +57,7 @@ const SHORTCUT_FORMAT_MAP: Record<string, ListFormatId> = {
  * 识别纯文本块行首 Markdown 快捷触发（如 "1. "、"1、"、"- "、"* "、"-- "、"[] "、"【】 "）
  */
 function detectMarkdownTrigger(text: string): { kind: ListFormatId; stripped: string } | null {
-  const numMatch = text.match(/^(?:1\.|1、)\s(.*)$/s);
+  const numMatch = text.match(/^\d+[.、]\s(.*)$/s);
   if (numMatch) return { kind: 'numbered', stripped: numMatch[1] };
   const dashMatch = text.match(/^--\s(.*)$/s);
   if (dashMatch) return { kind: 'dash', stripped: dashMatch[1] };
