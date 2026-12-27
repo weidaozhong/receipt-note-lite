@@ -114,14 +114,27 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
           });
         }),
 
-      archiveReceipt: (id) => commit((prev) => patchReceipt(prev, id, { archived: true, pinned: false })),
+      archiveReceipt: (id) =>
+        commit((prev) => {
+          const target = prev.receipts.find((item) => item.id === id);
+          if (!target) return prev;
+          // 保留归档置顶记忆：从归档点开查看后再重新归档时，自动维持置顶（不超过 3 条上限）
+          const otherPinnedCount = prev.receipts.filter(
+            (item) => item.id !== id && item.archived && item.archivePinned,
+          ).length;
+          const keepArchivePin = Boolean(target.archivePinned) && otherPinnedCount < 3;
+          return patchReceipt(prev, id, {
+            archived: true,
+            pinned: false,
+            archivePinned: keepArchivePin,
+            archivePinnedAt: keepArchivePin ? target.archivePinnedAt ?? Date.now() : undefined,
+          });
+        }),
 
       restoreReceipt: (id) =>
         commit((prev) =>
           patchReceipt(prev, id, {
             archived: false,
-            archivePinned: false,
-            archivePinnedAt: undefined,
             zIndex: getTopZIndex(prev.receipts) + 1,
           }),
         ),
