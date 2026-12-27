@@ -32,8 +32,30 @@ interface SettingsPanelProps {
   onExitApp: () => void;
 }
 
-const PRINTER_ORDER: PrinterColorId[] = ['cream', 'matcha', 'persimmon', 'mist', 'sakura', 'obsidian'];
-const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kraft'];
+const PRINTER_ORDER: PrinterColorId[] = [
+  'cream',
+  'butter',
+  'matcha',
+  'teal',
+  'mist',
+  'lavender',
+  'sakura',
+  'persimmon',
+  'cocoa',
+  'obsidian',
+];
+const PAPER_ORDER: PaperColorId[] = [
+  'thermal',
+  'vintage',
+  'butter',
+  'peach',
+  'blush',
+  'lavender',
+  'sky',
+  'mint',
+  'slate',
+  'kraft',
+];
 const FONT_ORDER: FontFamilyId[] = ['mono', 'serif', 'sans'];
 const SIZE_ORDER: { id: TextSizeId; px: number }[] = [
   { id: 'sm', px: 11 },

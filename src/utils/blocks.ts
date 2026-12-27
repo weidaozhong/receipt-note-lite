@@ -225,15 +225,89 @@ export function insertImagesAtCursor(
 }
 
 /**
+ * 判断某文本块是否是引导标题行（例如「备选：」「今日待办：」「请担任采访者来采访我：」）
+ */
+export function isLeadInHeadingText(text: string): boolean {
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  return /[:：]$/.test(trimmed);
+}
+
+/**
+ * 为整篇小票智能挑选应当转为列表项的文本块 ID：
+ * - 跳过以冒号结尾的引导标题行（如「备选：」）
+ * - 若全文被空行拆分为多个段落组，且存在冒号引导或 2 行以上的列表组，则不误伤空行后孤立的单行备注
+ */
+export function pickSmartBatchFormatIds(blocks: ReceiptBlock[], targetFormat: ListFormatId): Set<string> {
+  const ids = new Set<string>();
+  const nonEmptyTexts = blocks.filter(
+    (b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text' && b.text.trim().length > 0,
+  );
+  if (nonEmptyTexts.length === 0) {
+    const first = blocks.find((b) => b.type === 'text');
+    if (first) ids.add(first.id);
+    return ids;
+  }
+
+  // 切回纯文本时恢复全部文本块
+  if (targetFormat === 'plain') {
+    for (const b of nonEmptyTexts) ids.add(b.id);
+    return ids;
+  }
+
+  // 按空行 / 图片块切分为若干连续文本组
+  const groups: Extract<ReceiptBlock, { type: 'text' }>[][] = [];
+  let current: Extract<ReceiptBlock, { type: 'text' }>[] = [];
+  for (const b of blocks) {
+    if (b.type === 'text' && b.text.trim().length > 0) {
+      current.push(b);
+    } else if (current.length > 0) {
+      groups.push(current);
+      current = [];
+    }
+  }
+  if (current.length > 0) groups.push(current);
+
+  const hasMultiLineGroup = groups.some((g) => g.length >= 2);
+
+  for (const group of groups) {
+    // 存在多行列表组时，跳过空行之外孤立的单行总结/备注，避免每行都被强制套上勾选框
+    if (hasMultiLineGroup && groups.length > 1 && group.length === 1) {
+      continue;
+    }
+    group.forEach((block, idx) => {
+      const hasNextInGroup = idx < group.length - 1;
+      if (hasNextInGroup && isLeadInHeadingText(block.text)) {
+        return;
+      }
+      ids.add(block.id);
+    });
+  }
+
+  // 兜底：若全部被跳过，仍保留非空文本块
+  if (ids.size === 0) {
+    for (const b of nonEmptyTexts) ids.add(b.id);
+  }
+  return ids;
+}
+
+/**
  * 将指定 ID 集合内的文本块切换为目标格式
  */
 export function applyFormatToBlocks(
   blocks: ReceiptBlock[],
   targetIds: Set<string>,
   targetFormat: ListFormatId,
+  skipLeadInHeadings = false,
 ): ReceiptBlock[] {
-  return blocks.map((block) => {
+  return blocks.map((block, index) => {
     if (block.type !== 'text' || !targetIds.has(block.id)) return block;
+    if (skipLeadInHeadings && targetFormat !== 'plain' && isLeadInHeadingText(block.text)) {
+      const nextBlock = blocks[index + 1];
+      if (nextBlock && nextBlock.type === 'text' && nextBlock.text.trim().length > 0) {
+        return { ...block, kind: 'plain', checked: undefined };
+      }
+    }
     return {
       ...block,
       kind: targetFormat,

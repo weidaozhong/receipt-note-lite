@@ -16,6 +16,7 @@ import {
   applyFormatToBlocks,
   computeNumberedLabels,
   createTextBlock,
+  pickSmartBatchFormatIds,
   textToBlocks,
 } from '../utils/blocks';
 import { ReceiptImage } from './ReceiptImage';
@@ -207,23 +208,23 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
 
     const applyFormatInternal = useCallback(
       (targetFormat: ListFormatId) => {
-        const textIds = new Set<string>();
+        let textIds = new Set<string>();
+        let skipLeadIn = false;
+
         if (selectedIds.size > 0) {
-          for (const id of selectedIds) textIds.add(id);
+          textIds = new Set(selectedIds);
+          skipLeadIn = selectedIds.size > 1;
         } else if (!userPickedLine && wholeNoteByDefault) {
-          // 双击打开已有小票后未点选特定行时，一键切换整张小票格式（避免只改第一行）
-          for (const b of safeBlocks) {
-            if (b.type === 'text' && (b.text.trim().length > 0 || safeBlocks.length === 1)) {
-              textIds.add(b.id);
-            }
-          }
+          // 双击打开已有小票后未点选特定行时，智能仅格式化列表项（自动跳过「备选：」等引导标题及空行后的孤立单行备注）
+          textIds = pickSmartBatchFormatIds(safeBlocks, targetFormat);
+          skipLeadIn = true;
         } else {
           const targetId = activeBlockId ?? safeBlocks.find((b) => b.type === 'text')?.id;
           if (targetId) textIds.add(targetId);
         }
 
         if (textIds.size === 0) return;
-        const next = applyFormatToBlocks(safeBlocks, textIds, targetFormat);
+        const next = applyFormatToBlocks(safeBlocks, textIds, targetFormat, skipLeadIn);
         onChange(next);
         onActiveFormatChange?.(targetFormat);
         const keepId = activeBlockId ?? Array.from(textIds)[0];

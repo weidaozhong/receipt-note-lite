@@ -2,9 +2,29 @@
  * 便签小票与打印机核心类型定义
  */
 
-export type PrinterColorId = 'cream' | 'matcha' | 'persimmon' | 'mist' | 'sakura' | 'obsidian';
+export type PrinterColorId =
+  | 'cream'
+  | 'butter'
+  | 'matcha'
+  | 'teal'
+  | 'mist'
+  | 'lavender'
+  | 'sakura'
+  | 'persimmon'
+  | 'cocoa'
+  | 'obsidian';
 
-export type PaperColorId = 'thermal' | 'vintage' | 'blush' | 'mint' | 'kraft';
+export type PaperColorId =
+  | 'thermal'
+  | 'vintage'
+  | 'butter'
+  | 'peach'
+  | 'blush'
+  | 'lavender'
+  | 'sky'
+  | 'mint'
+  | 'slate'
+  | 'kraft';
 
 export type FontFamilyId = 'mono' | 'serif' | 'sans';
 

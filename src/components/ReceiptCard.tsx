@@ -62,7 +62,18 @@ interface ReceiptCardProps {
   onContextMenuOpenChange?: (open: boolean) => void;
 }
 
-const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kraft'];
+const PAPER_ORDER: PaperColorId[] = [
+  'thermal',
+  'vintage',
+  'butter',
+  'peach',
+  'blush',
+  'lavender',
+  'sky',
+  'mint',
+  'slate',
+  'kraft',
+];
 
 /**
  * 可交互的桌面小票：标题右边缘一键复制 + 悬停工具条 + 右键菜单 + 双击所见即所得富文本/任意插图原位编辑

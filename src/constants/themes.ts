@@ -36,7 +36,7 @@ export interface PaperThemeToken {
   swatch: string;
 }
 
-/** 6 款低饱和复古硬件注塑外壳配色 */
+/** 10 款低饱和复古硬件注塑外壳配色 */
 export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
   cream: {
     id: 'cream',
@@ -51,6 +51,19 @@ export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
     led: '#4CAF6E',
     swatch: '#F3EEE4',
   },
+  butter: {
+    id: 'butter',
+    shell: '#F1E4BD',
+    shellLight: '#FBF5E1',
+    shellDark: '#DFCE9B',
+    bezel: '#E8D8AB',
+    accentButton: '#CF5A2E',
+    accentButtonHover: '#B84B22',
+    text: '#2E271C',
+    subtext: '#786B52',
+    led: '#4CAF6E',
+    swatch: '#F1E4BD',
+  },
   matcha: {
     id: 'matcha',
     shell: '#D7E2D0',
@@ -64,18 +77,18 @@ export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
     led: '#2F9E5B',
     swatch: '#C9D9BF',
   },
-  persimmon: {
-    id: 'persimmon',
-    shell: '#E8835B',
-    shellLight: '#F39B78',
-    shellDark: '#CC6741',
-    bezel: '#D9724B',
-    accentButton: '#2B2825',
-    accentButtonHover: '#1A1816',
-    text: '#FFFBF7',
-    subtext: '#FCE2D6',
-    led: '#B9F6CA',
-    swatch: '#E8835B',
+  teal: {
+    id: 'teal',
+    shell: '#C6DED8',
+    shellLight: '#E1F0EC',
+    shellDark: '#ABCBC3',
+    bezel: '#B8D5CE',
+    accentButton: '#2D7567',
+    accentButtonHover: '#235F53',
+    text: '#1D2D2A',
+    subtext: '#506B65',
+    led: '#3EA873',
+    swatch: '#BBD7D0',
   },
   mist: {
     id: 'mist',
@@ -90,6 +103,19 @@ export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
     led: '#3AA76D',
     swatch: '#C2D4E1',
   },
+  lavender: {
+    id: 'lavender',
+    shell: '#DED6EA',
+    shellLight: '#F1ECF8',
+    shellDark: '#C9BDDB',
+    bezel: '#D3C8E2',
+    accentButton: '#7652A6',
+    accentButtonHover: '#62418E',
+    text: '#282233',
+    subtext: '#675D78',
+    led: '#49A86D',
+    swatch: '#D4C9E5',
+  },
   sakura: {
     id: 'sakura',
     shell: '#F0D9DC',
@@ -102,6 +128,32 @@ export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
     subtext: '#7D5E64',
     led: '#42A86E',
     swatch: '#EBCBD0',
+  },
+  persimmon: {
+    id: 'persimmon',
+    shell: '#E8835B',
+    shellLight: '#F39B78',
+    shellDark: '#CC6741',
+    bezel: '#D9724B',
+    accentButton: '#2B2825',
+    accentButtonHover: '#1A1816',
+    text: '#FFFBF7',
+    subtext: '#FCE2D6',
+    led: '#B9F6CA',
+    swatch: '#E8835B',
+  },
+  cocoa: {
+    id: 'cocoa',
+    shell: '#CBB6A2',
+    shellLight: '#E3D4C5',
+    shellDark: '#B39B84',
+    bezel: '#BFA893',
+    accentButton: '#7B482D',
+    accentButtonHover: '#643821',
+    text: '#2B2119',
+    subtext: '#685748',
+    led: '#4CAE6E',
+    swatch: '#C5AE98',
   },
   obsidian: {
     id: 'obsidian',
@@ -118,7 +170,7 @@ export const PRINTER_THEMES: Record<PrinterColorId, PrinterThemeToken> = {
   },
 };
 
-/** 5 款热敏纸与手账纸色 */
+/** 9 款热敏纸与手账便签纸色 */
 export const PAPER_THEMES: Record<PaperColorId, PaperThemeToken> = {
   thermal: {
     id: 'thermal',
@@ -138,6 +190,24 @@ export const PAPER_THEMES: Record<PaperColorId, PaperThemeToken> = {
     divider: '#D8C7A5',
     swatch: '#FAF2DF',
   },
+  butter: {
+    id: 'butter',
+    bg: '#FDF6D6',
+    bgSubtle: '#F5EBBC',
+    ink: '#2C2618',
+    inkMuted: '#7C7051',
+    divider: '#DCD09D',
+    swatch: '#FDF6D6',
+  },
+  peach: {
+    id: 'peach',
+    bg: '#FDF0E4',
+    bgSubtle: '#F5E2D0',
+    ink: '#30231C',
+    inkMuted: '#866B5D',
+    divider: '#DFC5B1',
+    swatch: '#FDF0E4',
+  },
   blush: {
     id: 'blush',
     bg: '#FDF1F2',
@@ -147,6 +217,24 @@ export const PAPER_THEMES: Record<PaperColorId, PaperThemeToken> = {
     divider: '#E2C5CA',
     swatch: '#FDF1F2',
   },
+  lavender: {
+    id: 'lavender',
+    bg: '#F3EEFB',
+    bgSubtle: '#E8DFF5',
+    ink: '#262133',
+    inkMuted: '#6F6485',
+    divider: '#D3C8E5',
+    swatch: '#F3EEFB',
+  },
+  sky: {
+    id: 'sky',
+    bg: '#EDF5FC',
+    bgSubtle: '#DFECF7',
+    ink: '#1F2B36',
+    inkMuted: '#5F7386',
+    divider: '#C5D7E8',
+    swatch: '#EDF5FC',
+  },
   mint: {
     id: 'mint',
     bg: '#EEF7F1',
@@ -155,6 +243,15 @@ export const PAPER_THEMES: Record<PaperColorId, PaperThemeToken> = {
     inkMuted: '#5C7768',
     divider: '#C2DCCB',
     swatch: '#EEF7F1',
+  },
+  slate: {
+    id: 'slate',
+    bg: '#EFF1F4',
+    bgSubtle: '#E2E6EB',
+    ink: '#22262C',
+    inkMuted: '#636B76',
+    divider: '#C9D0D9',
+    swatch: '#EFF1F4',
   },
   kraft: {
     id: 'kraft',
