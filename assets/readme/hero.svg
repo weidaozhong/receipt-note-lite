@@ -107,14 +107,18 @@
     <!-- 顶部品牌与电源指示灯 -->
     <circle cx="28" cy="30" r="5.5" fill="#4CAF6E"/>
     <text x="44" y="36" font-family="ui-monospace, 'Cascadia Mono', Consolas, monospace" font-size="16" font-weight="800" letter-spacing="2" fill="#2B2621">RECEIPT NOTE</text>
-    <!-- 顶部 6 款机身配色点缀 -->
-    <g transform="translate(274 22)">
-      <circle cx="0" cy="8" r="6" fill="#F3EEE4" stroke="#B6AB99" stroke-width="1.2"/>
-      <circle cx="19" cy="8" r="6" fill="#C9D9BF"/>
-      <circle cx="38" cy="8" r="6" fill="#E8835B"/>
-      <circle cx="57" cy="8" r="6" fill="#C2D4E1"/>
-      <circle cx="76" cy="8" r="6" fill="#EBCBD0"/>
-      <circle cx="95" cy="8" r="6" fill="#2F3134"/>
+    <!-- 顶部 10 款机身配色点缀（5×2） -->
+    <g transform="translate(298 18)">
+      <circle cx="0" cy="4" r="4.6" fill="#F3EEE4" stroke="#B6AB99" stroke-width="1"/>
+      <circle cx="15" cy="4" r="4.6" fill="#F1E4BD"/>
+      <circle cx="30" cy="4" r="4.6" fill="#C9D9BF"/>
+      <circle cx="45" cy="4" r="4.6" fill="#BBD7D0"/>
+      <circle cx="60" cy="4" r="4.6" fill="#C2D4E1"/>
+      <circle cx="0" cy="18" r="4.6" fill="#D4C9E5"/>
+      <circle cx="15" cy="18" r="4.6" fill="#EBCBD0"/>
+      <circle cx="30" cy="18" r="4.6" fill="#E8835B"/>
+      <circle cx="45" cy="18" r="4.6" fill="#C5AE98"/>
+      <circle cx="60" cy="18" r="4.6" fill="#2F3134"/>
     </g>
 
     <!-- 内凹纸槽预览区 -->
