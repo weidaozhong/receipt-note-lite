@@ -83,6 +83,18 @@ export function formatReceiptDateTime(timestamp: number): string {
 }
 
 /**
+ * 格式化紧凑时间戳（用于「打开」页签窄列表，确保编号与时间完整不截断）
+ */
+export function formatReceiptShortDateTime(timestamp: number): string {
+  const date = new Date(timestamp);
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  const hours = String(date.getHours()).padStart(2, '0');
+  const minutes = String(date.getMinutes()).padStart(2, '0');
+  return `${month}-${day} ${hours}:${minutes}`;
+}
+
+/**
  * 格式化四位票据流水号
  */
 export function formatSerialNumber(serialNumber: number): string {

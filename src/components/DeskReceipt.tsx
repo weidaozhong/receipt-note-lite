@@ -7,6 +7,7 @@ import { ReceiptCard } from './ReceiptCard';
 interface DeskReceiptProps {
   receipt: ReceiptItem;
   t: I18nStrings;
+  soundEnabled: boolean;
   actions: ReceiptStoreActions;
   stacked: boolean;
   onUnstack: () => void;
@@ -24,6 +25,7 @@ const DRAG_THRESHOLD_PX = 3;
 export function DeskReceipt({
   receipt,
   t,
+  soundEnabled,
   actions,
   stacked,
   onUnstack,
@@ -90,6 +92,7 @@ export function DeskReceipt({
       <ReceiptCard
         receipt={receipt}
         t={t}
+        soundEnabled={soundEnabled}
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}
         onToggleTranslucent={() => void actions.updateReceipt(receipt.id, { translucent: !receipt.translucent })}

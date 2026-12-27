@@ -175,8 +175,8 @@ export const FONT_FAMILY_CSS: Record<FontFamilyId, string> = {
 
 export const TEXT_SIZE_PX: Record<TextSizeId, number> = {
   sm: 12,
-  md: 13.5,
-  lg: 15.5,
+  md: 13,
+  lg: 15,
 };
 
 export const RECEIPT_WIDTH_PX: Record<ReceiptWidthId, number> = {
@@ -238,7 +238,7 @@ export function createInitialState(includeSamples = false): PersistedState {
       id: 'demo-receipt-1',
       serialNumber: 1,
       title: '今日桌面待办',
-      content: '[x] 试用轻量化桌面小票机\n[ ] 16:30 发送版本确认邮件\n[ ] 买一袋深烘咖啡豆\n[ ] 整理本周项目记录',
+      content: '[x] 试用轻量化桌面小票机\n[ ] 16:30 发送版本确认邮件\n[ ] 采购深烘咖啡豆\n[ ] 整理本周项目记录',
       format: 'checklist',
       createdAt: now - 1000 * 60 * 38,
       updatedAt: now - 1000 * 60 * 12,

@@ -5,6 +5,7 @@ import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { useAutoWindowSize } from '../hooks/use-auto-window-size';
 import { useDragIntent } from '../hooks/use-drag-intent';
 import { ReceiptCard } from '../components/ReceiptCard';
+import { playPaperShuffleSound, preloadSounds } from '../utils/sound';
 import {
   announceReceiptWindowReady,
   emitLoadDraft,
@@ -51,6 +52,11 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
     void setCurrentWindowPinned(pinned);
   }, [pinned]);
 
+  const soundEnabled = state.settings.soundEnabled;
+  useEffect(() => {
+    preloadSounds(soundEnabled);
+  }, [soundEnabled]);
+
   // 外部改动坐标（如堆叠整理）时同步移动窗口；自身拖动产生的坐标不回写
   const targetX = receipt?.x;
   const targetY = receipt?.y;
@@ -95,7 +101,10 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
   const drag = useDragIntent({
     onDragStart: () => void startCurrentWindowDrag(),
     onTap: () => {
-      if (stacked) void actions.toggleStack({ x: 0, y: 0 });
+      if (stacked) {
+        playPaperShuffleSound(soundEnabled, false);
+        void actions.toggleStack({ x: 0, y: 0 });
+      }
     },
   });
 
@@ -113,6 +122,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
       <ReceiptCard
         receipt={receipt}
         t={t}
+        soundEnabled={soundEnabled}
         className="receipt--floating"
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}

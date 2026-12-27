@@ -48,9 +48,13 @@ export function ReceiptPaper({ receipt, onToggleLine, bodyOverride, overlay, cla
   } as CSSProperties;
 
   const hasSticker = receipt.accent.startsWith('sticker-');
+  const isNarrow = receipt.width === 'narrow';
 
   return (
-    <div className={`receipt ${hasSticker ? 'receipt--has-sticker' : ''} ${className ?? ''}`} style={paperStyle}>
+    <div
+      className={`receipt ${hasSticker ? 'receipt--has-sticker' : ''} ${isNarrow ? 'receipt--narrow' : ''} ${className ?? ''}`}
+      style={paperStyle}
+    >
       <ReceiptAccent accent={receipt.accent} />
       <div className="receipt__edge">
         <div className="receipt__paper">

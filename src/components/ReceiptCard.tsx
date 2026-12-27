@@ -18,6 +18,15 @@ import type { AccentStyleId, ListFormatId, PaperColorId, ReceiptItem } from '../
 import type { I18nStrings } from '../constants/i18n';
 import { ACCENT_OPTIONS, PAPER_THEMES } from '../constants/themes';
 import { exportReceiptAsPng } from '../utils/export-png';
+import { parseReceiptLines } from '../utils/format';
+import {
+  playArchiveSound,
+  playCheckSound,
+  playClickSound,
+  playPinSound,
+  playRestoreSound,
+  playSwitchSound,
+} from '../utils/sound';
 import { ReceiptPaper } from './ReceiptPaper';
 import { FormatPicker } from './FormatPicker';
 import { AccentOptionIcon } from './ReceiptAccent';
@@ -25,6 +34,7 @@ import { AccentOptionIcon } from './ReceiptAccent';
 interface ReceiptCardProps {
   receipt: ReceiptItem;
   t: I18nStrings;
+  soundEnabled: boolean;
   className?: string;
   style?: CSSProperties;
   onToggleLine: (lineIndex: number) => void;
@@ -44,6 +54,7 @@ const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kra
 export function ReceiptCard({
   receipt,
   t,
+  soundEnabled,
   className,
   style,
   onToggleLine,
@@ -97,6 +108,7 @@ export function ReceiptCard({
   }, [contextMenu]);
 
   const startEdit = () => {
+    playClickSound(soundEnabled);
     setContextMenu(null);
     setConfirmDelete(false);
     setDraft({
@@ -112,8 +124,41 @@ export function ReceiptCard({
     if (!draft) return;
     const content = draft.content.replace(/\s+$/, '');
     if (!content.trim()) return;
+    playSwitchSound(soundEnabled, true);
     onSave({ ...draft, title: draft.title.trim(), content });
     setDraft(null);
+  };
+
+  const handleToggleLineWithSound = (lineIndex: number) => {
+    const parsed = parseReceiptLines(receipt.content)[lineIndex];
+    const nextChecked = parsed ? !parsed.checked : true;
+    playCheckSound(soundEnabled, nextChecked);
+    onToggleLine(lineIndex);
+  };
+
+  const handleTogglePinWithSound = () => {
+    playPinSound(soundEnabled, !receipt.pinned);
+    onTogglePin();
+  };
+
+  const handleToggleTranslucentWithSound = () => {
+    playSwitchSound(soundEnabled, !receipt.translucent);
+    onToggleTranslucent();
+  };
+
+  const handleLoadToPrinterWithSound = () => {
+    playRestoreSound(soundEnabled);
+    onLoadToPrinter();
+  };
+
+  const handleArchiveWithSound = () => {
+    playArchiveSound(soundEnabled);
+    onArchive();
+  };
+
+  const handleDeleteWithSound = () => {
+    playArchiveSound(soundEnabled);
+    onDelete();
   };
 
   const handleCopy = async () => {
@@ -121,6 +166,7 @@ export function ReceiptCard({
     const plain = [receipt.title.trim(), receipt.content].filter(Boolean).join('\n');
     try {
       await navigator.clipboard.writeText(plain);
+      playClickSound(soundEnabled);
       setCopied(true);
       window.clearTimeout(copyTimerRef.current);
       copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
@@ -131,6 +177,7 @@ export function ReceiptCard({
 
   const handleExportPng = () => {
     setContextMenu(null);
+    playClickSound(soundEnabled);
     exportReceiptAsPng(receipt);
     setExported(true);
     window.clearTimeout(exportTimerRef.current);
@@ -141,6 +188,7 @@ export function ReceiptCard({
     if (editing) return;
     event.preventDefault();
     event.stopPropagation();
+    playClickSound(soundEnabled);
     setConfirmDelete(false);
     const menuW = 166;
     const menuH = 264;
@@ -172,7 +220,7 @@ export function ReceiptCard({
       <button
         type="button"
         className={`receipt-toolbar__btn ${receipt.pinned ? 'is-active' : ''}`}
-        onClick={onTogglePin}
+        onClick={handleTogglePinWithSound}
         title={receipt.pinned ? t.unpinNote : t.pinNote}
         aria-label={receipt.pinned ? t.unpinNote : t.pinNote}
       >
@@ -181,7 +229,7 @@ export function ReceiptCard({
       <button type="button" className="receipt-toolbar__btn" onClick={startEdit} title={t.edit} aria-label={t.edit}>
         <PencilLine size={13} strokeWidth={2} />
       </button>
-      <button type="button" className="receipt-toolbar__btn" onClick={onArchive} title={t.archiveNote} aria-label={t.archiveNote}>
+      <button type="button" className="receipt-toolbar__btn" onClick={handleArchiveWithSound} title={t.archiveNote} aria-label={t.archiveNote}>
         <Archive size={13} strokeWidth={2} />
       </button>
     </div>
@@ -206,14 +254,25 @@ export function ReceiptCard({
         autoFocus
         onChange={(event) => setDraft({ ...draft, content: event.target.value })}
         onKeyDown={(event) => {
-          if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          if ((event.key === 'Enter' || event.key.toLowerCase() === 's') && (event.ctrlKey || event.metaKey)) {
             event.preventDefault();
             commitEdit();
           }
-          if (event.key === 'Escape') setDraft(null);
+          if (event.key === 'Escape') {
+            playClickSound(soundEnabled);
+            setDraft(null);
+          }
         }}
       />
-      <FormatPicker value={draft.format} t={t} compact onChange={(format) => setDraft({ ...draft, format })} />
+      <FormatPicker
+        value={draft.format}
+        t={t}
+        compact
+        onChange={(format) => {
+          playClickSound(soundEnabled);
+          setDraft({ ...draft, format });
+        }}
+      />
 
       <div className="receipt-editor__group">
         <div className="receipt-editor__swatches" role="radiogroup">
@@ -227,7 +286,10 @@ export function ReceiptCard({
               title={t.settings.paperNames[id]}
               className={`paper-swatch ${draft.paperColor === id ? 'is-selected' : ''}`}
               style={{ background: PAPER_THEMES[id].swatch }}
-              onClick={() => setDraft({ ...draft, paperColor: id })}
+              onClick={() => {
+                playClickSound(soundEnabled);
+                setDraft({ ...draft, paperColor: id });
+              }}
             />
           ))}
         </div>
@@ -241,7 +303,10 @@ export function ReceiptCard({
               aria-label={t.settings.accentNames[id]}
               title={t.settings.accentNames[id]}
               className={`accent-mini accent-chip--${id} ${draft.accent === id ? 'is-selected' : ''}`}
-              onClick={() => setDraft({ ...draft, accent: id })}
+              onClick={() => {
+                playClickSound(soundEnabled);
+                setDraft({ ...draft, accent: id });
+              }}
             >
               <AccentOptionIcon accent={id} />
             </button>
@@ -251,7 +316,16 @@ export function ReceiptCard({
 
       {/* 取消与保存使用纯图标紧凑键，窄 58mm 小票内不拥挤 */}
       <div className="receipt-editor__actions">
-        <button type="button" className="mini-btn mini-btn--icon" onClick={() => setDraft(null)} title={t.cancel} aria-label={t.cancel}>
+        <button
+          type="button"
+          className="mini-btn mini-btn--icon"
+          onClick={() => {
+            playClickSound(soundEnabled);
+            setDraft(null);
+          }}
+          title={t.cancel}
+          aria-label={t.cancel}
+        >
           <X size={14} strokeWidth={2.2} />
         </button>
         <button
@@ -286,7 +360,7 @@ export function ReceiptCard({
           receipt={previewReceipt}
           className={`receipt-card ${editing ? 'is-editing' : ''} ${className ?? ''}`}
           style={style}
-          onToggleLine={editing ? undefined : onToggleLine}
+          onToggleLine={editing ? undefined : handleToggleLineWithSound}
           bodyOverride={editor || undefined}
           overlay={
             <>
@@ -315,7 +389,7 @@ export function ReceiptCard({
               className="context-menu__item"
               onClick={() => {
                 setContextMenu(null);
-                onLoadToPrinter();
+                handleLoadToPrinterWithSound();
               }}
             >
               <CornerUpLeft size={13} strokeWidth={2} />
@@ -335,7 +409,7 @@ export function ReceiptCard({
               className="context-menu__item"
               onClick={() => {
                 setContextMenu(null);
-                onTogglePin();
+                handleTogglePinWithSound();
               }}
             >
               {receipt.pinned ? <PinOff size={13} strokeWidth={2} /> : <Pin size={13} strokeWidth={2} />}
@@ -347,7 +421,7 @@ export function ReceiptCard({
               className="context-menu__item"
               onClick={() => {
                 setContextMenu(null);
-                onToggleTranslucent();
+                handleToggleTranslucentWithSound();
               }}
             >
               {receipt.translucent ? <Eye size={13} strokeWidth={2} /> : <EyeOff size={13} strokeWidth={2} />}
@@ -360,7 +434,7 @@ export function ReceiptCard({
               className="context-menu__item"
               onClick={() => {
                 setContextMenu(null);
-                onArchive();
+                handleArchiveWithSound();
               }}
             >
               <Archive size={13} strokeWidth={2} />
@@ -374,8 +448,9 @@ export function ReceiptCard({
                 if (confirmDelete) {
                   setContextMenu(null);
                   setConfirmDelete(false);
-                  onDelete();
+                  handleDeleteWithSound();
                 } else {
+                  playClickSound(soundEnabled);
                   setConfirmDelete(true);
                 }
               }}

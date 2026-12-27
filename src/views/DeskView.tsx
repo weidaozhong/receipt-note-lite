@@ -4,6 +4,7 @@ import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { emitLoadDraft } from '../utils/tauri-bridge';
+import { playPaperShuffleSound, playRestoreSound } from '../utils/sound';
 import { PrinterStage } from '../components/PrinterStage';
 import { DeskReceipt } from '../components/DeskReceipt';
 
@@ -30,7 +31,7 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
   const scheduleUndo = useCallback((kind: 'archive' | 'delete', receipt: ReceiptItem) => {
     setUndoItem({ kind, receipt });
     window.clearTimeout(undoTimerRef.current);
-    undoTimerRef.current = window.setTimeout(() => setUndoItem(null), 3500);
+    undoTimerRef.current = window.setTimeout(() => setUndoItem(null), 3000);
   }, []);
 
   const handleTearOff = useCallback(
@@ -67,6 +68,7 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
 
   const handleUndo = () => {
     if (!undoItem) return;
+    playRestoreSound(state.settings.soundEnabled);
     window.clearTimeout(undoTimerRef.current);
     if (undoItem.kind === 'archive') {
       void actions.restoreReceipt(undoItem.receipt.id);
@@ -97,9 +99,13 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
           key={receipt.id}
           receipt={receipt}
           t={t}
+          soundEnabled={state.settings.soundEnabled}
           actions={actions}
           stacked={stacked}
-          onUnstack={toggleStack}
+          onUnstack={() => {
+            playPaperShuffleSound(state.settings.soundEnabled, false);
+            toggleStack();
+          }}
           onArchiveWithUndo={handleArchiveWithUndo}
           onDeleteWithUndo={handleDeleteWithUndo}
           onLoadToPrinter={(item) => void emitLoadDraft({ title: item.title, content: item.content, format: item.format })}

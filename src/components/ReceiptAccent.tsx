@@ -9,10 +9,19 @@ interface ReceiptAccentProps {
 /**
  * 渲染四款复古贴纸的纯矢量 SVG（纸面与设置面板图标共用，保证零图片开销与完全一致）
  */
-function StickerGraphic({ kind, size }: { kind: 'star' | 'coffee' | 'cat' | 'clover'; size: number }) {
+function StickerGraphic({
+  kind,
+  size,
+  withBackdrop = false,
+}: {
+  kind: 'star' | 'coffee' | 'cat' | 'clover';
+  size: number;
+  withBackdrop?: boolean;
+}) {
   if (kind === 'star') {
     return (
       <svg viewBox="0 0 48 48" width={size} height={size}>
+        {withBackdrop && <circle cx="24" cy="24" r="22" fill="#FFF4F0" />}
         <circle cx="24" cy="24" r="21" fill="none" stroke="currentColor" strokeWidth="2.4" />
         <circle cx="24" cy="24" r="16.5" fill="none" stroke="currentColor" strokeWidth="1" strokeDasharray="2 2.4" />
         <path
@@ -94,7 +103,7 @@ export function AccentOptionIcon({ accent }: { accent: AccentStyleId }) {
     const kind = accent.slice(8) as 'star' | 'coffee' | 'cat' | 'clover';
     return (
       <span className={`accent-chip__svg accent-chip__svg--${kind}`} aria-hidden="true">
-        <StickerGraphic kind={kind} size={17} />
+        <StickerGraphic kind={kind} size={17} withBackdrop={kind === 'star'} />
       </span>
     );
   }

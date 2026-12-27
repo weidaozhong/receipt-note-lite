@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
+    AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
@@ -16,8 +16,8 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 const STATE_FILE_NAME: &str = "receipt-state.json";
 const RECEIPT_WINDOW_PREFIX: &str = "receipt-";
 const MAIN_WINDOW_LABEL: &str = "main";
-const DEFAULT_TOGGLE_PRINTER: &str = "Alt+Shift+N";
-const DEFAULT_TOGGLE_ALL_NOTES: &str = "Alt+Shift+H";
+const DEFAULT_TOGGLE_PRINTER: &str = "Ctrl+Space";
+const DEFAULT_TOGGLE_ALL_NOTES: &str = "Ctrl+Left";
 /// 单份状态文件上限，防止异常数据把磁盘写满
 const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
 
@@ -141,6 +141,8 @@ fn show_main_window(app: &AppHandle) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
+        // 通知前端自动切到「新建」并把光标放进正文输入框，按完 Ctrl+Space 直接就能打字
+        let _ = window.emit("printer-summoned", ());
     }
 }
 
@@ -185,6 +187,24 @@ fn toggle_all_receipt_windows(app: &AppHandle) {
     set_all_receipt_windows_visible(app, currently_hidden);
 }
 
+/// 将前端规范化方向键名（Left/Right/Up/Down）转换为 Tauri global-shortcut 解析所需的 Arrow* 键名
+fn normalize_shortcut_for_tauri(raw: &str) -> String {
+    raw.split('+')
+        .map(|part| {
+            let token = part.trim();
+            match token.to_ascii_lowercase().as_str() {
+                "left" => "ArrowLeft".to_string(),
+                "right" => "ArrowRight".to_string(),
+                "up" => "ArrowUp".to_string(),
+                "down" => "ArrowDown".to_string(),
+                _ => token.to_string(),
+            }
+        })
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
 fn apply_global_shortcuts(
     app: &AppHandle,
     toggle_printer: &str,
@@ -195,7 +215,8 @@ fn apply_global_shortcuts(
     let mut errors: Vec<String> = Vec::new();
 
     if !toggle_printer.trim().is_empty() && !toggle_printer.eq_ignore_ascii_case("off") {
-        match toggle_printer.trim().parse::<Shortcut>() {
+        let normalized = normalize_shortcut_for_tauri(toggle_printer);
+        match normalized.parse::<Shortcut>() {
             Ok(parsed) => {
                 if let Err(err) = manager.on_shortcut(parsed, |app_handle, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
@@ -210,7 +231,8 @@ fn apply_global_shortcuts(
     }
 
     if !toggle_all_notes.trim().is_empty() && !toggle_all_notes.eq_ignore_ascii_case("off") {
-        match toggle_all_notes.trim().parse::<Shortcut>() {
+        let normalized = normalize_shortcut_for_tauri(toggle_all_notes);
+        match normalized.parse::<Shortcut>() {
             Ok(parsed) => {
                 if let Err(err) = manager.on_shortcut(parsed, |app_handle, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
@@ -330,6 +352,18 @@ fn sync_global_shortcuts(
 }
 
 #[tauri::command]
+fn focus_receipt_window(app: AppHandle, id: String) {
+    if !is_valid_receipt_id(&id) {
+        return;
+    }
+    let label = format!("{RECEIPT_WINDOW_PREFIX}{id}");
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+#[tauri::command]
 fn show_main_printer(app: AppHandle) {
     show_main_window(&app);
 }
@@ -365,6 +399,7 @@ fn main() {
             set_autostart_enabled,
             pause_global_shortcuts,
             sync_global_shortcuts,
+            focus_receipt_window,
             show_main_printer,
             exit_app
         ])

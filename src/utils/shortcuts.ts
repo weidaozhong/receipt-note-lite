@@ -4,10 +4,10 @@ import type { ShortcutMap } from '../types/receipt';
  * 默认快捷键方案：全局键与机内键使用统一规范格式，同时兼容浏览器监听与 Tauri global-shortcut
  */
 export const DEFAULT_SHORTCUTS: ShortcutMap = {
-  togglePrinter: 'Alt+Shift+N',
-  toggleAllNotes: 'Alt+Shift+H',
+  togglePrinter: 'Ctrl+Space',
+  toggleAllNotes: 'Ctrl+Left',
   printOrTear: 'Ctrl+Enter',
-  toggleStack: 'Ctrl+Shift+S',
+  toggleStack: 'Ctrl+Right',
 };
 
 const MODIFIER_KEYS = new Set(['Control', 'Alt', 'Shift', 'Meta']);

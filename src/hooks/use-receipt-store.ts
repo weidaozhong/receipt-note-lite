@@ -114,13 +114,31 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
           if (prev.receipts.some((item) => item.id === receipt.id)) return prev;
           return {
             ...prev,
+            nextSerial: Math.max(prev.nextSerial, receipt.serialNumber + 1),
             receipts: [...prev.receipts, { ...receipt, archived: false, zIndex: getTopZIndex(prev.receipts) + 1 }],
           };
         }),
 
-      deleteReceipt: (id) => commit((prev) => ({ ...prev, receipts: prev.receipts.filter((item) => item.id !== id) })),
+      deleteReceipt: (id) =>
+        commit((prev) => {
+          const receipts = prev.receipts.filter((item) => item.id !== id);
+          return {
+            ...prev,
+            receipts,
+            // 桌面与归档中的小票全部删空后，流水号计数器自动归零（下一张回到 NO.0001）
+            nextSerial: receipts.length === 0 ? 1 : prev.nextSerial,
+          };
+        }),
 
-      clearArchived: () => commit((prev) => ({ ...prev, receipts: prev.receipts.filter((item) => !item.archived) })),
+      clearArchived: () =>
+        commit((prev) => {
+          const receipts = prev.receipts.filter((item) => !item.archived);
+          return {
+            ...prev,
+            receipts,
+            nextSerial: receipts.length === 0 ? 1 : prev.nextSerial,
+          };
+        }),
 
       bringToFront: (id) =>
         commit((prev) => {

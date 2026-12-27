@@ -10,6 +10,20 @@ import type {
 export interface I18nStrings {
   appName: string;
   tagline: string;
+  tabNew: string;
+  tabOpen: string;
+  clearDraft: string;
+  undoClear: string;
+  openSearchPlaceholder: string;
+  openNoMatch: string;
+  charEmpty: string;
+  charUnit: string;
+  lineUnit: string;
+  openActiveGroup: string;
+  openArchivedGroup: string;
+  openEmpty: string;
+  openGoNew: string;
+  focusNote: string;
   titlePlaceholder: string;
   contentPlaceholder: string;
   printButton: string;
@@ -105,9 +119,23 @@ export const I18N: Record<LanguageId, I18nStrings> = {
   'zh-CN': {
     appName: 'RECEIPT NOTE',
     tagline: 'MINI-58 热敏便签机',
-    titlePlaceholder: '可选标题（例如：下午清单）',
-    contentPlaceholder: '写下想法或待办，每行一条...',
-    printButton: '打印小票',
+    tabNew: '新建',
+    tabOpen: '打开',
+    clearDraft: '清空',
+    undoClear: '撤回',
+    openSearchPlaceholder: '筛选标题或内容…',
+    openNoMatch: '没有匹配的小票',
+    charEmpty: '0 字 · 空',
+    charUnit: '字',
+    lineUnit: '行',
+    openActiveGroup: '桌面中',
+    openArchivedGroup: '已归档',
+    openEmpty: '还没有小票，切回「新建」写下第一条吧。',
+    openGoNew: '去新建',
+    focusNote: '切到前景',
+    titlePlaceholder: '标题（可选）',
+    contentPlaceholder: '写点什么……',
+    printButton: '打印',
     printing: '正在出纸...',
     tearHint: '点击或向右滑切刀撕下',
     tearAction: '撕下小票',
@@ -159,7 +187,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       numbered: '编号',
     },
     settings: {
-      title: '机身与纸张自定义',
+      title: '自定义与设置',
       tabAppearance: '外观',
       tabSystem: '系统',
       printerColor: '机身外壳颜色',
@@ -171,7 +199,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       details: '票面细节',
       showDateTime: '显示日期与时间',
       showBarcode: '显示底部条形码',
-      sound: '打印与撕纸音效',
+      sound: '打印与互动音效',
       autostart: '开机自动启动',
       defaultPinNewNote: '新小票默认置顶',
       closeAction: '关闭按钮行为',
@@ -231,9 +259,23 @@ export const I18N: Record<LanguageId, I18nStrings> = {
   'zh-TW': {
     appName: 'RECEIPT NOTE',
     tagline: 'MINI-58 熱感便籤機',
-    titlePlaceholder: '選填標題（例如：今日清單）',
-    contentPlaceholder: '寫下想法或待辦，每行一條...',
-    printButton: '列印小票',
+    tabNew: '新建',
+    tabOpen: '開啟',
+    clearDraft: '清空',
+    undoClear: '復原',
+    openSearchPlaceholder: '篩選標題或內容…',
+    openNoMatch: '沒有符合的小票',
+    charEmpty: '0 字 · 空',
+    charUnit: '字',
+    lineUnit: '行',
+    openActiveGroup: '桌面中',
+    openArchivedGroup: '已封存',
+    openEmpty: '還沒有小票，切回「新建」寫下第一條吧。',
+    openGoNew: '去新建',
+    focusNote: '置於前方',
+    titlePlaceholder: '標題（選填）',
+    contentPlaceholder: '寫點什麼……',
+    printButton: '列印',
     printing: '正在出紙...',
     tearHint: '點擊或向右滑切刀撕下',
     tearAction: '撕下小票',
@@ -285,7 +327,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       numbered: '編號',
     },
     settings: {
-      title: '機身與紙張自訂',
+      title: '自訂與設定',
       tabAppearance: '外觀',
       tabSystem: '系統',
       printerColor: '機身外殼顏色',
@@ -297,7 +339,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       details: '票面細節',
       showDateTime: '顯示日期與時間',
       showBarcode: '顯示底部條碼',
-      sound: '列印與撕紙音效',
+      sound: '列印與互動音效',
       autostart: '開機自動啟動',
       defaultPinNewNote: '新小票預設釘選',
       closeAction: '關閉按鈕行為',
@@ -357,9 +399,23 @@ export const I18N: Record<LanguageId, I18nStrings> = {
   en: {
     appName: 'RECEIPT NOTE',
     tagline: 'MINI-58 THERMAL PRINTER',
-    titlePlaceholder: 'Optional title (e.g. Today)',
-    contentPlaceholder: 'Type a quick note or checklist...',
-    printButton: 'PRINT',
+    tabNew: 'New',
+    tabOpen: 'Open',
+    clearDraft: 'Clear',
+    undoClear: 'Undo',
+    openSearchPlaceholder: 'Filter notes…',
+    openNoMatch: 'No matching receipts',
+    charEmpty: '0 chars · Empty',
+    charUnit: 'chars',
+    lineUnit: 'lines',
+    openActiveGroup: 'On Desk',
+    openArchivedGroup: 'Archived',
+    openEmpty: 'No receipts yet. Switch to New to print your first note.',
+    openGoNew: 'New Note',
+    focusNote: 'Bring to front',
+    titlePlaceholder: 'Title (optional)',
+    contentPlaceholder: 'Write something…',
+    printButton: 'Print',
     printing: 'FEEDING...',
     tearHint: 'Click or slide cutter to tear',
     tearAction: 'Tear Off',
@@ -411,7 +467,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       numbered: '1.2.3',
     },
     settings: {
-      title: 'Printer & Paper Style',
+      title: 'Preferences',
       tabAppearance: 'Style',
       tabSystem: 'System',
       printerColor: 'Housing Color',
@@ -423,7 +479,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       details: 'Receipt Details',
       showDateTime: 'Show date & time',
       showBarcode: 'Show bottom barcode',
-      sound: 'Printer & tear sounds',
+      sound: 'Interactive & printer sounds',
       autostart: 'Launch at startup',
       defaultPinNewNote: 'Pin new notes by default',
       closeAction: 'On close button',
@@ -483,9 +539,23 @@ export const I18N: Record<LanguageId, I18nStrings> = {
   ja: {
     appName: 'RECEIPT NOTE',
     tagline: 'MINI-58 レシートメモ機',
+    tabNew: '新規',
+    tabOpen: '開く',
+    clearDraft: 'クリア',
+    undoClear: '元に戻す',
+    openSearchPlaceholder: 'メモを絞り込み…',
+    openNoMatch: '一致するメモがありません',
+    charEmpty: '0 文字 · 空',
+    charUnit: '文字',
+    lineUnit: '行',
+    openActiveGroup: 'デスクトップ',
+    openArchivedGroup: 'アーカイブ',
+    openEmpty: 'まだメモがありません。「新規」から最初の 1 枚を印刷できます。',
+    openGoNew: '新規作成',
+    focusNote: '手前に表示',
     titlePlaceholder: 'タイトル（任意）',
-    contentPlaceholder: 'メモやチェックリストを入力...',
-    printButton: '印刷する',
+    contentPlaceholder: '何か書く……',
+    printButton: '印刷',
     printing: '印刷中...',
     tearHint: 'クリックまたはスライドで切り取り',
     tearAction: '切り取る',
@@ -537,7 +607,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       numbered: '番号',
     },
     settings: {
-      title: '本体と用紙のカスタマイズ',
+      title: 'カスタマイズと設定',
       tabAppearance: '外観',
       tabSystem: 'システム',
       printerColor: '本体カラー',
@@ -549,7 +619,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       details: '印字オプション',
       showDateTime: '日時を印字する',
       showBarcode: 'バーコードを印字する',
-      sound: '印刷・切り取り音',
+      sound: '印刷・操作の効果音',
       autostart: 'ログイン時に自動起動',
       defaultPinNewNote: '新しいメモを常に手前にする',
       closeAction: '閉じるボタンの動作',

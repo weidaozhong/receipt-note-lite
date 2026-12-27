@@ -14,6 +14,7 @@ import type {
 } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { ACCENT_OPTIONS, FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, SCALE_OPTIONS } from '../constants/themes';
+import { playClickSound } from '../utils/sound';
 import { AccentOptionIcon } from './ReceiptAccent';
 import { ShortcutEditor } from './ShortcutEditor';
 
@@ -120,7 +121,10 @@ export function SettingsPanel({
           role="tab"
           aria-selected={tab === 'appearance'}
           className={`panel-tabs__btn ${tab === 'appearance' ? 'is-selected' : ''}`}
-          onClick={() => setTab('appearance')}
+          onClick={() => {
+            if (tab !== 'appearance') playClickSound(settings.soundEnabled);
+            setTab('appearance');
+          }}
         >
           <Palette size={13} strokeWidth={2} aria-hidden="true" />
           <span>{s.tabAppearance}</span>
@@ -130,7 +134,10 @@ export function SettingsPanel({
           role="tab"
           aria-selected={tab === 'system'}
           className={`panel-tabs__btn ${tab === 'system' ? 'is-selected' : ''}`}
-          onClick={() => setTab('system')}
+          onClick={() => {
+            if (tab !== 'system') playClickSound(settings.soundEnabled);
+            setTab('system');
+          }}
         >
           <Settings2 size={13} strokeWidth={2} aria-hidden="true" />
           <span>{s.tabSystem}</span>

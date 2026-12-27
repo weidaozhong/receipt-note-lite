@@ -10,6 +10,7 @@ const STORAGE_KEY = 'receipt-note-lite-state-v1';
 const STATE_EVENT = 'receipt-state-updated';
 const WINDOW_READY_EVENT = 'receipt-window-ready';
 const LOAD_DRAFT_EVENT = 'receipt-load-draft';
+const PRINTER_SUMMONED_EVENT = 'printer-summoned';
 
 export interface DraftPayload {
   title: string;
@@ -101,7 +102,11 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
   return {
     version: 1,
     nextSerial:
-      typeof candidate.nextSerial === 'number' && candidate.nextSerial > 0 ? candidate.nextSerial : fallback.nextSerial,
+      receipts.length === 0
+        ? 1
+        : typeof candidate.nextSerial === 'number' && candidate.nextSerial > 0
+          ? candidate.nextSerial
+          : fallback.nextSerial,
     settings: {
       ...fallback.settings,
       ...rawSettings,
@@ -322,6 +327,32 @@ export async function subscribeLoadDraft(handler: (payload: DraftPayload) => voi
     });
   } catch {
     return () => {};
+  }
+}
+
+/**
+ * 订阅打印机被全局快捷键 / 托盘 / 单实例唤出的事件，用于自动切回「新建」并聚焦输入框
+ */
+export async function subscribePrinterSummoned(handler: () => void): Promise<() => void> {
+  if (!isTauriRuntime()) return () => {};
+  try {
+    return await listen(PRINTER_SUMMONED_EVENT, () => {
+      handler();
+    });
+  } catch {
+    return () => {};
+  }
+}
+
+/**
+ * 将指定小票悬浮窗提到前台聚焦
+ */
+export async function focusReceiptWindow(id: string): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('focus_receipt_window', { id });
+  } catch {
+    // 忽略
   }
 }
 

@@ -1,0 +1,23 @@
+Audio Assets License — CC0 1.0 Universal (Public Domain)
+========================================================
+
+All audio files in this directory are sourced from Kenney's official audio packs
+(https://www.kenney.nl/assets) and are licensed under Creative Commons Zero (CC0 1.0 Universal):
+https://creativecommons.org/publicdomain/zero/1.0/
+
+This content is free to use in personal, educational, and commercial projects
+without attribution required.
+
+Included Files:
+- click.wav         (Kenney Interface Sounds — click_003.wav)
+- switch.wav        (Kenney Interface Sounds — toggle_004.wav)
+- check.wav         (Kenney Interface Sounds — tick_002.wav)
+- feed-tick.wav     (Kenney Interface Sounds — tick_001.wav)
+- panel-open.wav    (Kenney Interface Sounds — open_001.wav)
+- panel-close.wav   (Kenney Interface Sounds — close_001.wav)
+- tear-flip.ogg     (Kenney RPG Audio — book_flip_2.ogg)
+- tear-rip.ogg      (Kenney RPG Audio — cloth_2.ogg)
+- paper-shuffle.ogg (Kenney RPG Audio — book_place_1.ogg)
+- paper-archive.ogg (Kenney RPG Audio — book_close.ogg)
+- paper-restore.ogg (Kenney RPG Audio — book_open.ogg)
+- pin.ogg           (Kenney RPG Audio — metal_latch.ogg)
