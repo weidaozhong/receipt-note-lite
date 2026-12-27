@@ -293,7 +293,7 @@ export const ACCENT_OPTIONS: AccentStyleId[] = [
   'sticker-clover',
 ];
 
-export const SCALE_OPTIONS: ScaleId[] = [0.8, 0.9, 1, 1.1];
+export const SCALE_OPTIONS: ScaleId[] = [0.9, 1, 1.1, 1.2];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   printerColor: 'cream',

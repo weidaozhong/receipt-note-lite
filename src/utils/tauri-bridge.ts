@@ -139,6 +139,15 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
       typeof rawShortcuts.toggleStack === 'string' ? rawShortcuts.toggleStack : DEFAULT_SHORTCUTS.toggleStack,
   };
 
+  const rawScale = typeof rawSettings.scale === 'number' ? rawSettings.scale : fallback.settings.scale;
+  // 兼容旧版 0.8 档位：升级后自动迁入新的最小档 0.9，并校验合法范围
+  const normalizedScale =
+    rawScale === 0.9 || rawScale === 1 || rawScale === 1.1 || rawScale === 1.2
+      ? rawScale
+      : rawScale < 0.9
+        ? 0.9
+        : fallback.settings.scale;
+
   return {
     version: 1,
     nextSerial:
@@ -150,6 +159,7 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
     settings: {
       ...fallback.settings,
       ...rawSettings,
+      scale: normalizedScale,
       shortcuts,
     },
     receipts,

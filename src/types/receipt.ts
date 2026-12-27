@@ -46,7 +46,7 @@ export type AccentStyleId =
 
 export type LanguageId = 'zh-CN' | 'zh-TW' | 'en' | 'ja';
 
-export type ScaleId = 0.8 | 0.9 | 1 | 1.1;
+export type ScaleId = 0.9 | 1 | 1.1 | 1.2;
 
 export type ShortcutActionId = 'togglePrinter' | 'toggleAllNotes' | 'printOrTear' | 'toggleStack';
 
