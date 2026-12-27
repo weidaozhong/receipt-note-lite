@@ -96,4 +96,4 @@ npm run tauri build  # 生成 Windows 安装包与可执行文件
 
 ## 许可协议
 
-本项目基于 [Apache-2.0](./LICENSE) 协议开源。
+本项目基于 [Apache-2.0](./LICENSE) 协议开源。基于本项目进行二次开发、改造或再分发时，请保留 [LICENSE](./LICENSE) 与 [NOTICE](./NOTICE) 中的版权及来源信息，并在修改过的文件中注明改动之处。
