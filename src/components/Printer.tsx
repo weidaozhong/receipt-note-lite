@@ -394,27 +394,41 @@ export function Printer(props: PrinterProps) {
     },
   });
   const showOpenSearch = totalCount >= 4 || normalizedQuery.length > 0;
+  const hasArchivePinBoundary = pinnedArchivedIds.length > 0 && unpinnedArchivedIds.length > 0;
 
-  // 根据「打开」页签实际可见条目数自动适配窗口高度，按整行步进对齐（不切半行），用户手动拖拽仍可随时覆盖
+  // 根据「打开」页签实际可见条目数自动紧凑适配高度（按整行对齐、贴合底边不留多余空白），手动拖拽仍可随时覆盖
   const autoOpenPaneHeight = useMemo(() => {
-    if (totalCount === 0) return 210;
+    if (totalCount === 0) return 168;
     const visibleCount = filteredActive.length + filteredArchived.length;
-    if (visibleCount === 0) return 210;
+    if (visibleCount === 0) return 168;
     const groupCount = (filteredActive.length > 0 ? 1 : 0) + (filteredArchived.length > 0 ? 1 : 0);
     const effectiveZoom = Math.max(0.5, settings.scale * 0.9);
     const availH = typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight || 900 : 900;
+    const rowH = 42;
+    const rowGap = 5;
+    const rowStep = rowH + rowGap;
     const chromeH =
-      18 +
-      (showOpenSearch ? 35 : 0) +
-      groupCount * 24 +
-      (groupCount > 1 ? 10 : 0) +
+      16 + // .printer__open-pane 上下内边距 (8 + 8)
+      (showOpenSearch ? 35 : 0) + // 搜索框高度 (28) + 7px 间距
+      5 + // .open-scroll 上下微内边距 (1 + 4)
+      groupCount * 25 + // 每个分组标题行
+      (groupCount > 1 ? 10 : 0) + // 分组间距
+      (hasArchivePinBoundary ? 11 : 0) + // 置顶区与普通区之间的虚线分隔呼吸间距
       (pendingDelete ? 46 : 0);
-    const rowStep = 50;
     const maxAllowed = Math.max(360, Math.min(640, Math.round((availH * 0.72) / effectiveZoom)));
-    const maxFitRows = Math.max(5, Math.floor((maxAllowed - chromeH) / rowStep));
+    const maxFitRows = Math.max(5, Math.floor((maxAllowed - chromeH + rowGap) / rowStep));
     const shownRows = Math.min(visibleCount, maxFitRows);
-    return Math.max(210, chromeH + shownRows * rowStep + 4);
-  }, [filteredActive.length, filteredArchived.length, pendingDelete, settings.scale, showOpenSearch, totalCount]);
+    const rowsHeight = shownRows * rowH + Math.max(0, shownRows - 1) * rowGap;
+    return Math.max(116, chromeH + rowsHeight);
+  }, [
+    filteredActive.length,
+    filteredArchived.length,
+    hasArchivePinBoundary,
+    pendingDelete,
+    settings.scale,
+    showOpenSearch,
+    totalCount,
+  ]);
 
   const resolvedOpenPaneHeight =
     customEditorHeight !== null ? Math.max(226, customEditorHeight + OPEN_PANE_OFFSET) : autoOpenPaneHeight;

@@ -1577,23 +1577,27 @@ html[data-mode='printer'] .paper-output--side:active {
     0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
 }
 
+.open-item.is-archive-pin-boundary {
+  margin-bottom: 11px;
+}
+
 .open-item.is-archive-pin-boundary::after {
   content: '';
   position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: -3px;
+  left: 8px;
+  right: 8px;
+  bottom: -9px;
   height: 1px;
   background: repeating-linear-gradient(
     to right,
-    color-mix(in srgb, var(--shell-subtext) 28%, transparent) 0 3px,
-    transparent 3px 6px
+    color-mix(in srgb, var(--shell-subtext) 48%, transparent) 0 5px,
+    transparent 5px 10px
   );
   pointer-events: none;
 }
 
 .open-list.is-reordering .open-item.is-archive-pin-boundary::after {
-  opacity: 0.45;
+  opacity: 0.35;
 }
 
 @media (prefers-reduced-motion: reduce) {
