@@ -1,20 +1,16 @@
 import { useMemo, type CSSProperties, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
-import type { ReceiptItem } from '../types/receipt';
+import type { ReceiptBlock, ReceiptItem } from '../types/receipt';
 import { FONT_FAMILY_CSS, PAPER_THEMES, RECEIPT_WIDTH_PX, TEXT_SIZE_PX } from '../constants/themes';
-import {
-  formatReceiptDateTime,
-  formatSerialNumber,
-  generateBarcodeBars,
-  parseReceiptLines,
-} from '../utils/format';
+import { computeNumberedLabels, receiptToBlocks } from '../utils/blocks';
+import { formatReceiptDateTime, formatSerialNumber, generateBarcodeBars } from '../utils/format';
 import { ReceiptAccent } from './ReceiptAccent';
 import { ReceiptImage } from './ReceiptImage';
 
 interface ReceiptPaperProps {
   receipt: ReceiptItem;
-  /** 提供时清单行可点击勾选 */
-  onToggleLine?: (lineIndex: number) => void;
+  /** 提供时清单行可点击勾选（传入在 blocks 中的索引） */
+  onToggleLine?: (blockIndex: number) => void;
   /** 提供时点击小票图片可弹出高清大图预览 */
   onImageClick?: (src: string) => void;
   /** 提供时在标题右边缘或正文右上角呈现一键复制文字按钮 */
@@ -30,9 +26,12 @@ interface ReceiptPaperProps {
   style?: CSSProperties;
 }
 
+type RenderGroup =
+  | { kind: 'text'; block: Extract<ReceiptBlock, { type: 'text' }>; index: number }
+  | { kind: 'images'; items: { id: string; src: string }[] };
+
 /**
- * 热敏小票纸面：锯齿撕边、混排正文与勾选清单、图文附件、标题边缘一键复制、伪条形码
- * 打印机出纸、桌面便签和独立悬浮窗共用同一份渲染，保证撕下前后视觉完全一致
+ * 热敏小票纸面：按块顺序所见即所得渲染混排文字与任意位置插图、标题右边缘一键复制与条形码
  */
 export function ReceiptPaper({
   receipt,
@@ -48,21 +47,45 @@ export function ReceiptPaper({
   style,
 }: ReceiptPaperProps) {
   const paper = PAPER_THEMES[receipt.paperColor] ?? PAPER_THEMES.thermal;
-  const lines = useMemo(() => parseReceiptLines(receipt.content, receipt.format), [receipt.content, receipt.format]);
+  const blocks = useMemo(
+    () => receiptToBlocks(receipt),
+    [receipt.blocks, receipt.content, receipt.format, receipt.images],
+  );
+  const numberedLabels = useMemo(() => computeNumberedLabels(blocks), [blocks]);
   const bars = useMemo(
     () => generateBarcodeBars(receipt.serialNumber, receipt.createdAt % 97),
     [receipt.serialNumber, receipt.createdAt],
   );
 
-  const contentLines = lines.filter((line) => line.text.trim().length > 0);
-  const checklistLines = contentLines.filter((line) => line.kind === 'checklist');
-  const doneCount = checklistLines.filter((line) => line.checked).length;
-  const images = receipt.images ?? [];
-  const totalItems = contentLines.length + (contentLines.length === 0 ? images.length : 0);
-  const hasTitle = receipt.title.trim().length > 0;
-  const hasTextToCopy = hasTitle || receipt.content.trim().length > 0;
+  // 将连续紧邻的图片块自动合并为一行网格，夹在段落中间的单张图则独立成行
+  const renderGroups = useMemo<RenderGroup[]>(() => {
+    const groups: RenderGroup[] = [];
+    blocks.forEach((block, index) => {
+      if (block.type === 'image') {
+        const last = groups[groups.length - 1];
+        if (last && last.kind === 'images') {
+          last.items.push({ id: block.id, src: block.src });
+        } else {
+          groups.push({ kind: 'images', items: [{ id: block.id, src: block.src }] });
+        }
+      } else {
+        groups.push({ kind: 'text', block, index });
+      }
+    });
+    return groups;
+  }, [blocks]);
 
-  // 基于显示器可用高度计算正文最大滚览高度（不依赖会随窗口循环变化的 vh），防止超长小票顶破屏幕底边
+  const textBlocks = blocks.filter(
+    (b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text' && b.text.trim().length > 0,
+  );
+  const checklistBlocks = textBlocks.filter((b) => b.kind === 'checklist');
+  const doneCount = checklistBlocks.filter((b) => b.checked).length;
+  const imageCount = blocks.filter((b) => b.type === 'image').length;
+  const totalItems = textBlocks.length + (textBlocks.length === 0 ? imageCount : 0);
+  const hasTitle = receipt.title.trim().length > 0;
+  const hasTextToCopy = hasTitle || textBlocks.length > 0;
+
+  // 基于显示器可用高度计算桌面独立小票正文最大滚览高度
   const maxBodyHeight = useMemo(() => {
     const availH = typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight || 900 : 900;
     return Math.max(300, Math.min(540, Math.round(availH * 0.56)));
@@ -127,82 +150,95 @@ export function ReceiptPaper({
                 copyBtn
               )}
 
-              {contentLines.length > 0 && (
-                <ul className="receipt__lines">
-                  {lines.map((line) => {
-                    if (!line.text.trim()) {
-                      return <li key={line.index} className="receipt__line receipt__line--blank" aria-hidden="true" />;
-                    }
-
-                    if (line.kind === 'checklist') {
-                      const interactive = Boolean(onToggleLine);
-                      return (
-                        <li key={line.index} className={`receipt__line ${line.checked ? 'is-checked' : ''}`}>
-                          <button
-                            type="button"
-                            className="receipt__check"
-                            role="checkbox"
-                            aria-checked={line.checked}
-                            disabled={!interactive}
-                            data-no-drag={interactive ? '' : undefined}
-                            onClick={() => onToggleLine?.(line.index)}
-                          >
-                            <span className="receipt__box" aria-hidden="true">
-                              <svg viewBox="0 0 12 12" width="10" height="10">
-                                <path
-                                  d="M2.2 6.4l2.4 2.3 5.2-5.6"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="1.8"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                />
-                              </svg>
-                            </span>
-                            <span className="receipt__text">{line.text}</span>
-                          </button>
-                        </li>
-                      );
-                    }
-
+              <div className="receipt__flow">
+                {renderGroups.map((group, groupIdx) => {
+                  if (group.kind === 'images') {
                     return (
-                      <li key={line.index} className={`receipt__line receipt__line--${line.kind}`}>
-                        {line.prefix && (
-                          <span className={`receipt__prefix ${line.kind === 'numbered' ? 'receipt__prefix--num' : ''}`}>
-                            {line.prefix}
-                          </span>
-                        )}
-                        <span className="receipt__text">{line.text}</span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              {images.length > 0 && (
-                <div className={`receipt__images ${images.length === 1 ? 'is-single' : 'is-grid'}`}>
-                  {images.map((src, index) =>
-                    onImageClick ? (
-                      <button
-                        key={`${index}-${src.slice(-16)}`}
-                        type="button"
-                        className="receipt__image-frame receipt__image-frame--interactive"
-                        data-no-drag=""
-                        onClick={(event) => {
-                          event.stopPropagation();
-                          onImageClick(src);
-                        }}
+                      <div
+                        key={`imgs-${group.items[0].id}-${groupIdx}`}
+                        className={`receipt__images ${group.items.length === 1 ? 'is-single' : 'is-grid'}`}
                       >
-                        <ReceiptImage src={src} className="receipt__image" />
-                      </button>
-                    ) : (
-                      <div key={`${index}-${src.slice(-16)}`} className="receipt__image-frame">
-                        <ReceiptImage src={src} className="receipt__image" />
+                        {group.items.map((img) =>
+                          onImageClick ? (
+                            <button
+                              key={img.id}
+                              type="button"
+                              className="receipt__image-frame receipt__image-frame--interactive"
+                              data-no-drag=""
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                onImageClick(img.src);
+                              }}
+                            >
+                              <ReceiptImage src={img.src} className="receipt__image" />
+                            </button>
+                          ) : (
+                            <div key={img.id} className="receipt__image-frame">
+                              <ReceiptImage src={img.src} className="receipt__image" />
+                            </div>
+                          ),
+                        )}
                       </div>
-                    ),
-                  )}
-                </div>
-              )}
+                    );
+                  }
+
+                  const { block, index } = group;
+                  if (!block.text.trim()) {
+                    return <div key={block.id} className="receipt__line receipt__line--blank" aria-hidden="true" />;
+                  }
+
+                  if (block.kind === 'checklist') {
+                    const interactive = Boolean(onToggleLine);
+                    return (
+                      <div key={block.id} className={`receipt__line ${block.checked ? 'is-checked' : ''}`}>
+                        <button
+                          type="button"
+                          className="receipt__check"
+                          role="checkbox"
+                          aria-checked={Boolean(block.checked)}
+                          disabled={!interactive}
+                          data-no-drag={interactive ? '' : undefined}
+                          onClick={() => onToggleLine?.(index)}
+                        >
+                          <span className="receipt__box" aria-hidden="true">
+                            <svg viewBox="0 0 12 12" width="10" height="10">
+                              <path
+                                d="M2.2 6.4l2.4 2.3 5.2-5.6"
+                                fill="none"
+                                stroke="currentColor"
+                                strokeWidth="1.8"
+                                strokeLinecap="round"
+                                strokeLinejoin="round"
+                              />
+                            </svg>
+                          </span>
+                          <span className="receipt__text">{block.text}</span>
+                        </button>
+                      </div>
+                    );
+                  }
+
+                  const prefix =
+                    block.kind === 'bullet'
+                      ? '•'
+                      : block.kind === 'dash'
+                        ? '—'
+                        : block.kind === 'numbered'
+                          ? numberedLabels.get(block.id) ?? '1.'
+                          : '';
+
+                  return (
+                    <div key={block.id} className={`receipt__line receipt__line--${block.kind}`}>
+                      {prefix && (
+                        <span className={`receipt__prefix ${block.kind === 'numbered' ? 'receipt__prefix--num' : ''}`}>
+                          {prefix}
+                        </span>
+                      )}
+                      <span className="receipt__text">{block.text}</span>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           )}
 
@@ -210,10 +246,10 @@ export function ReceiptPaper({
           <footer className="receipt__foot">
             <div className="receipt__summary">
               <span>ITEMS {String(totalItems).padStart(2, '0')}</span>
-              {checklistLines.length > 0 ? (
-                <span className={doneCount === checklistLines.length ? 'receipt__done-all' : undefined}>
-                  DONE {String(doneCount).padStart(2, '0')}/{String(checklistLines.length).padStart(2, '0')}
-                  {doneCount === checklistLines.length ? ' ✓' : ''}
+              {checklistBlocks.length > 0 ? (
+                <span className={doneCount === checklistBlocks.length ? 'receipt__done-all' : undefined}>
+                  DONE {String(doneCount).padStart(2, '0')}/{String(checklistBlocks.length).padStart(2, '0')}
+                  {doneCount === checklistBlocks.length ? ' ✓' : ''}
                 </span>
               ) : (
                 <span>* KEEP NEARBY *</span>

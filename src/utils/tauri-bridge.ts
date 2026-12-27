@@ -2,7 +2,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { emit, listen } from '@tauri-apps/api/event';
 import { LogicalPosition, LogicalSize } from '@tauri-apps/api/dpi';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import type { PersistedState, ReceiptItem, ShortcutMap } from '../types/receipt';
+import type { ListFormatId, PersistedState, ReceiptBlock, ReceiptItem, ShortcutMap } from '../types/receipt';
 import { createInitialState } from '../constants/themes';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 
@@ -17,6 +17,7 @@ export interface DraftPayload {
   content: string;
   format: ReceiptItem['format'];
   images?: string[];
+  blocks?: ReceiptBlock[];
 }
 
 export const RECEIPT_WINDOW_PREFIX = 'receipt-';
@@ -101,6 +102,17 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
                     typeof src === 'string' && (src.startsWith('data:image/') || src.startsWith(LOCAL_IMG_PREFIX)),
                 )
                 .slice(0, 4)
+            : undefined,
+          blocks: Array.isArray(item.blocks)
+            ? item.blocks
+                .filter((b): b is ReceiptBlock => {
+                  if (!b || typeof b !== 'object' || typeof b.id !== 'string') return false;
+                  if (b.type === 'image') {
+                    return typeof b.src === 'string' && (b.src.startsWith('data:image/') || b.src.startsWith(LOCAL_IMG_PREFIX));
+                  }
+                  const validKinds: ListFormatId[] = ['plain', 'checklist', 'bullet', 'dash', 'numbered'];
+                  return b.type === 'text' && typeof b.text === 'string' && validKinds.includes(b.kind);
+                })
             : undefined,
         }))
     : fallback.receipts;
@@ -225,16 +237,23 @@ export async function resolveReceiptImageSrc(ref: string): Promise<string | null
  */
 export async function cleanupUnusedReceiptImages(receipts: ReceiptItem[]): Promise<void> {
   if (!isTauriRuntime()) return;
-  const referenced: string[] = [];
+  const referenced = new Set<string>();
   for (const item of receipts) {
     if (item.images) {
       for (const img of item.images) {
-        if (img.startsWith(LOCAL_IMG_PREFIX)) referenced.push(img);
+        if (img.startsWith(LOCAL_IMG_PREFIX)) referenced.add(img);
+      }
+    }
+    if (item.blocks) {
+      for (const block of item.blocks) {
+        if (block.type === 'image' && block.src.startsWith(LOCAL_IMG_PREFIX)) {
+          referenced.add(block.src);
+        }
       }
     }
   }
   try {
-    await invoke('cleanup_unused_images', { referenced });
+    await invoke('cleanup_unused_images', { referenced: Array.from(referenced) });
   } catch {
     // 忽略清理异常，不影响主流程
   }
@@ -249,17 +268,35 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
       let hasExternalized = false;
       const receipts = await Promise.all(
         state.receipts.map(async (item) => {
-          if (!item.images || item.images.length === 0) return item;
-          const nextImages = await Promise.all(
-            item.images.map(async (src) => {
-              if (src.startsWith('data:image/')) {
-                hasExternalized = true;
-                return externalizeImageRef(src);
-              }
-              return src;
-            }),
-          );
-          return { ...item, images: nextImages };
+          let changed = false;
+          let nextImages = item.images;
+          if (item.images && item.images.length > 0) {
+            nextImages = await Promise.all(
+              item.images.map(async (src) => {
+                if (src.startsWith('data:image/')) {
+                  changed = true;
+                  hasExternalized = true;
+                  return externalizeImageRef(src);
+                }
+                return src;
+              }),
+            );
+          }
+          let nextBlocks = item.blocks;
+          if (item.blocks && item.blocks.length > 0) {
+            nextBlocks = await Promise.all(
+              item.blocks.map(async (block) => {
+                if (block.type === 'image' && block.src.startsWith('data:image/')) {
+                  changed = true;
+                  hasExternalized = true;
+                  const ref = await externalizeImageRef(block.src);
+                  return { ...block, src: ref };
+                }
+                return block;
+              }),
+            );
+          }
+          return changed ? { ...item, images: nextImages, blocks: nextBlocks } : item;
         }),
       );
       const compactState = hasExternalized ? { ...state, receipts } : state;

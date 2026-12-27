@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Printer as PrinterIcon, Undo2 } from 'lucide-react';
 import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
@@ -25,6 +25,8 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
   const active = state.receipts.filter((item) => !item.archived);
   const stacked = state.settings.stackedMode;
   const [printerHidden, setPrinterHidden] = useState(false);
+  const [printerPos, setPrinterPos] = useState<{ x: number; y: number }>({ x: 36, y: 28 });
+  const printerDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; active: boolean } | null>(null);
   const [undoItem, setUndoItem] = useState<{ kind: 'archive' | 'delete'; receipt: ReceiptItem } | null>(null);
   const undoTimerRef = useRef<number>(0);
 
@@ -97,10 +99,47 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
     setUndoItem(null);
   };
 
+  const handlePrinterWrapPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    const target = event.target as HTMLElement;
+    if (target.closest('[data-no-drag], button, input, textarea, select, a')) return;
+    printerDragRef.current = {
+      startX: event.clientX,
+      startY: event.clientY,
+      origX: printerPos.x,
+      origY: printerPos.y,
+      active: false,
+    };
+  };
+
+  const handlePrinterWrapPointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = printerDragRef.current;
+    if (!drag || event.buttons !== 1) return;
+    const dx = event.clientX - drag.startX;
+    const dy = event.clientY - drag.startY;
+    if (!drag.active && Math.hypot(dx, dy) < 4) return;
+    drag.active = true;
+    setPrinterPos({
+      x: Math.max(8, Math.min(window.innerWidth - 160, drag.origX + dx)),
+      y: Math.max(8, Math.min(window.innerHeight - 120, drag.origY + dy)),
+    });
+  };
+
+  const handlePrinterWrapPointerUp = () => {
+    printerDragRef.current = null;
+  };
+
   return (
     <main className="desk">
       {!printerHidden ? (
-        <div className="desk__printer">
+        <div
+          className="desk__printer"
+          style={{ left: printerPos.x, top: printerPos.y }}
+          onPointerDown={handlePrinterWrapPointerDown}
+          onPointerMove={handlePrinterWrapPointerMove}
+          onPointerUp={handlePrinterWrapPointerUp}
+          onPointerCancel={handlePrinterWrapPointerUp}
+        >
           <PrinterStage
             state={state}
             actions={actions}
@@ -148,6 +187,7 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
             void emitLoadDraft({
               title: item.title,
               content: item.content,
+              blocks: item.blocks,
               images: item.images,
               format: item.format,
             })

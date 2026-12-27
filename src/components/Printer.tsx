@@ -3,7 +3,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type ClipboardEvent as ReactClipboardEvent,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
   type MouseEvent as ReactMouseEvent,
@@ -31,17 +30,15 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import type { AppSettings, ListFormatId, ReceiptItem } from '../types/receipt';
+import type { AppSettings, ListFormatId, ReceiptBlock, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, TEXT_SIZE_PX } from '../constants/themes';
+import { blocksToImages, hasBlockContent } from '../utils/blocks';
 import {
-  applyFormatToSelection,
-  detectFormatAtCursor,
   formatReceiptDateTime,
   formatReceiptShortDateTime,
   formatSerialNumber,
   generateBarcodeBars,
-  handleListEnterKey,
   parseReceiptLines,
 } from '../utils/format';
 import { MAX_RECEIPT_IMAGES } from '../utils/image-attach';
@@ -49,7 +46,7 @@ import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
 import { FormatPicker } from './FormatPicker';
 import { CutterBar } from './CutterBar';
 import { AccentOptionIcon, ReceiptAccent } from './ReceiptAccent';
-import { ReceiptImage } from './ReceiptImage';
+import { RichReceiptEditor, type RichReceiptEditorHandle } from './RichReceiptEditor';
 
 export type PrinterTab = 'new' | 'open';
 export type PrintPhase = 'idle' | 'feeding' | 'ready' | 'handoff';
@@ -62,8 +59,7 @@ interface PrinterProps {
   sideFeedActive?: boolean;
   activeTab: PrinterTab;
   title: string;
-  content: string;
-  images: string[];
+  blocks: ReceiptBlock[];
   canUndoClear: boolean;
   format: ListFormatId;
   activeReceipts: ReceiptItem[];
@@ -71,12 +67,11 @@ interface PrinterProps {
   settingsOpen: boolean;
   hasUpdate: boolean;
   showWindowControls: boolean;
-  textareaRef: RefObject<HTMLTextAreaElement | null>;
+  editorRef: RefObject<RichReceiptEditorHandle | null>;
   onTabChange: (tab: PrinterTab) => void;
   onTitleChange: (value: string) => void;
-  onContentChange: (value: string) => void;
-  onAddImages: (files: FileList | File[]) => void;
-  onRemoveImage: (index: number) => void;
+  onBlocksChange: (blocks: ReceiptBlock[]) => void;
+  onInsertImages: (files: FileList | File[], anchor?: { blockId: string | null; offset: number | null }) => void;
   onClearDraft: () => void;
   onUndoClearDraft: () => void;
   onFormatChange: (format: ListFormatId) => void;
@@ -114,11 +109,11 @@ const WIDTH_MODEL_CODE = {
   wide: 'MINI-80',
 } as const;
 
-const DEFAULT_EDITOR_H = 86;
+const DEFAULT_EDITOR_H = 104;
 const OPEN_PANE_OFFSET = 148;
 
 /**
- * 复古热敏打印机机身：顶部「新建 / 打开」双页签、混排编辑器、图文附件、下拉调高与归档置顶
+ * 复古热敏打印机机身：整机全区域可长按拖拽移动 + 真视觉富文本混排 + 光标处任意插图 + 归档置顶
  */
 export function Printer(props: PrinterProps) {
   const {
@@ -129,21 +124,22 @@ export function Printer(props: PrinterProps) {
     sideFeedActive,
     activeTab,
     title,
-    content,
-    images,
+    blocks,
     canUndoClear,
     format,
     activeReceipts,
     archivedReceipts,
     settingsOpen,
-    textareaRef,
+    editorRef,
     onExpandedChange,
   } = props;
 
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
   const paper = PAPER_THEMES[settings.paperColor] ?? PAPER_THEMES.thermal;
-  const canPrint = (content.trim().length > 0 || images.length > 0) && phase !== 'feeding' && phase !== 'handoff';
-  const hasDraft = title.length > 0 || content.length > 0 || images.length > 0;
+  const imageCount = useMemo(() => blocksToImages(blocks).length, [blocks]);
+  const canPrint = hasBlockContent(blocks) && phase !== 'feeding' && phase !== 'handoff';
+  const hasDraft = title.length > 0 || hasBlockContent(blocks);
+
   const printerRef = useRef<HTMLElement | null>(null);
   const bayRef = useRef<HTMLDivElement | null>(null);
   const editorRowRef = useRef<HTMLDivElement | null>(null);
@@ -256,7 +252,7 @@ export function Printer(props: PrinterProps) {
     }
     if (drag.axis === 'y' || drag.axis === 'xy') {
       drag.currentH = Math.round(
-        Math.min(maxH, Math.max(84, drag.startH + (event.clientY - drag.startY) / effectiveZoom)),
+        Math.min(maxH, Math.max(96, drag.startH + (event.clientY - drag.startY) / effectiveZoom)),
       );
     }
     applyLiveSize(
@@ -272,49 +268,10 @@ export function Printer(props: PrinterProps) {
     if (!drag) return;
 
     const nextW = drag.axis === 'y' ? customPrinterWidth : drag.currentW <= 346 ? null : drag.currentW;
-    const nextH = drag.axis === 'x' ? customEditorHeight : drag.currentH <= 94 ? null : drag.currentH;
+    const nextH = drag.axis === 'x' ? customEditorHeight : drag.currentH <= 112 ? null : drag.currentH;
     setCustomPrinterWidth(nextW);
     setCustomEditorHeight(nextH);
     applyLiveSize(nextW, nextH);
-  };
-
-  const syncCursorFormat = (target?: HTMLTextAreaElement | null) => {
-    const el = target ?? textareaRef.current;
-    if (!el) return;
-    const detected = detectFormatAtCursor(el.value, el.selectionStart ?? el.value.length);
-    if (detected !== format) {
-      props.onFormatChange(detected);
-    }
-  };
-
-  const handleApplyFormat = (targetFormat: ListFormatId) => {
-    const el = textareaRef.current;
-    const selStart = el ? (el.selectionStart ?? content.length) : content.length;
-    const selEnd = el ? (el.selectionEnd ?? content.length) : content.length;
-    const result = applyFormatToSelection(content, selStart, selEnd, targetFormat);
-    props.onContentChange(result.content);
-    props.onFormatChange(targetFormat);
-    requestAnimationFrame(() => {
-      if (!textareaRef.current) return;
-      textareaRef.current.focus();
-      textareaRef.current.setSelectionRange(result.selectionStart, result.selectionEnd);
-    });
-  };
-
-  const handleWellPaste = (event: ReactClipboardEvent<HTMLElement>) => {
-    const items = event.clipboardData?.items;
-    if (!items) return;
-    const imageFiles: File[] = [];
-    for (const item of Array.from(items)) {
-      if (item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) imageFiles.push(file);
-      }
-    }
-    if (imageFiles.length > 0) {
-      event.preventDefault();
-      props.onAddImages(imageFiles);
-    }
   };
 
   const handleWellDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -331,7 +288,7 @@ export function Printer(props: PrinterProps) {
     const imageFiles = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'));
     if (imageFiles.length === 0) return;
     event.preventDefault();
-    props.onAddImages(imageFiles);
+    props.onInsertImages(imageFiles, editorRef.current?.getCursorAnchor());
   };
 
   const wellSerial = phase === 'idle' ? nextSerial : nextSerial + 1;
@@ -340,10 +297,11 @@ export function Printer(props: PrinterProps) {
   const hasSticker = settings.accent.startsWith('sticker-');
 
   const statusSummary = useMemo(() => {
-    const cleanChars = (title + content).replace(/\s/g, '').length;
-    const imgPart = images.length > 0 ? `${images.length} 图` : '';
+    const textBlocks = blocks.filter((b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text');
+    const cleanChars = (title + textBlocks.map((b) => b.text).join('')).replace(/\s/g, '').length;
+    const imgPart = imageCount > 0 ? `${imageCount} 图` : '';
     if (cleanChars === 0 && !imgPart) return t.charEmpty;
-    const nonEmptyLines = content.split('\n').filter((line) => line.trim().length > 0).length;
+    const nonEmptyLines = textBlocks.filter((b) => b.text.trim().length > 0).length;
     const parts: string[] = [];
     if (cleanChars > 0) {
       parts.push(`${cleanChars} ${t.charUnit}`);
@@ -351,7 +309,7 @@ export function Printer(props: PrinterProps) {
     }
     if (imgPart) parts.push(imgPart);
     return parts.join(' · ');
-  }, [content, images.length, t.charEmpty, t.charUnit, t.lineUnit, title]);
+  }, [blocks, imageCount, t.charEmpty, t.charUnit, t.lineUnit, title]);
 
   const totalCount = activeReceipts.length + archivedReceipts.length;
   const closeTooltip =
@@ -434,14 +392,11 @@ export function Printer(props: PrinterProps) {
       className={`printer printer--${settings.printerColor} ${resizingAxis ? 'is-resizing' : ''}`}
       style={shellStyle}
       aria-label={t.appName}
+      onPointerDown={props.onBrandPointerDown}
+      onPointerMove={props.onBrandPointerMove}
+      onPointerUp={props.onBrandPointerUp}
     >
-      <header
-        className="printer__top"
-        onPointerDown={props.onBrandPointerDown}
-        onPointerMove={props.onBrandPointerMove}
-        onPointerUp={props.onBrandPointerUp}
-        onDoubleClick={handleBlankDoubleClick}
-      >
+      <header className="printer__top" onDoubleClick={handleBlankDoubleClick}>
         <div className="printer__nav" role="tablist">
           <span className={`printer__led ${ledState}`} aria-hidden="true" />
           <button
@@ -540,7 +495,6 @@ export function Printer(props: PrinterProps) {
           >
             <div
               className={`printer__well ${hasSticker ? 'has-sticker' : ''} ${dragOverImage ? 'is-drop-target' : ''}`}
-              onPaste={handleWellPaste}
               onDragOver={handleWellDragOver}
               onDragLeave={() => setDragOverImage(false)}
               onDrop={handleWellDrop}
@@ -568,84 +522,33 @@ export function Printer(props: PrinterProps) {
                   }
                   if (event.key === 'Enter') {
                     event.preventDefault();
-                    textareaRef.current?.focus();
+                    editorRef.current?.focus('start');
                   }
                 }}
               />
 
               <div ref={editorRowRef} className="printer__editor-row">
-                <textarea
-                  ref={textareaRef}
-                  className="printer__textarea"
-                  value={content}
-                  rows={4}
-                  maxLength={2000}
+                <RichReceiptEditor
+                  ref={editorRef}
+                  blocks={blocks}
                   placeholder={t.contentPlaceholder}
-                  spellCheck={false}
-                  onSelect={(event) => syncCursorFormat(event.currentTarget)}
-                  onClick={(event) => syncCursorFormat(event.currentTarget)}
-                  onKeyUp={(event) => syncCursorFormat(event.currentTarget)}
-                  onFocus={(event) => syncCursorFormat(event.currentTarget)}
-                  onChange={(event) => {
-                    const nextVal = event.target.value;
-                    props.onContentChange(nextVal);
-                    const detected = detectFormatAtCursor(nextVal, event.target.selectionStart ?? nextVal.length);
-                    if (detected !== format) {
-                      props.onFormatChange(detected);
-                    }
-                  }}
-                  onKeyDown={(event) => {
+                  removeImageLabel={t.removeImage}
+                  moveUpLabel={t.moveImageUp}
+                  moveDownLabel={t.moveImageDown}
+                  onChange={props.onBlocksChange}
+                  onActiveFormatChange={props.onFormatChange}
+                  onPasteImages={(files, anchor) => props.onInsertImages(files, anchor)}
+                  onShortcutKeyDown={(event) => {
                     if (matchesShortcut(event.nativeEvent, settings.shortcuts.printOrTear)) {
                       event.preventDefault();
-                      if (canPrint) {
-                        props.onPrint();
-                      } else if (phase === 'ready') {
-                        props.onTear();
-                      }
-                      return;
+                      if (canPrint) props.onPrint();
+                      else if (phase === 'ready') props.onTear();
+                      return true;
                     }
-                    if (
-                      event.key === 'Enter' &&
-                      !event.ctrlKey &&
-                      !event.metaKey &&
-                      !event.shiftKey &&
-                      !event.altKey &&
-                      !event.nativeEvent.isComposing
-                    ) {
-                      const el = event.currentTarget;
-                      const next = handleListEnterKey(el.value, el.selectionStart ?? 0, el.selectionEnd ?? 0);
-                      if (next) {
-                        event.preventDefault();
-                        props.onContentChange(next.content);
-                        const detected = detectFormatAtCursor(next.content, next.cursor);
-                        if (detected !== format) props.onFormatChange(detected);
-                        requestAnimationFrame(() => {
-                          textareaRef.current?.setSelectionRange(next.cursor, next.cursor);
-                        });
-                      }
-                    }
+                    return false;
                   }}
                 />
               </div>
-
-              {images.length > 0 && (
-                <div className="well-images" aria-label={t.addImage}>
-                  {images.map((src, index) => (
-                    <div key={`${index}-${src.slice(-16)}`} className="well-images__item">
-                      <ReceiptImage src={src} className="well-images__thumb" />
-                      <button
-                        type="button"
-                        className="well-images__remove"
-                        onClick={() => props.onRemoveImage(index)}
-                        title={t.removeImage}
-                        aria-label={t.removeImage}
-                      >
-                        <X size={10} strokeWidth={2.5} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
 
               {dragOverImage && <div className="well-drop-hint">{t.imageDropHint}</div>}
 
@@ -667,6 +570,7 @@ export function Printer(props: PrinterProps) {
             aria-orientation="horizontal"
             aria-label={t.resizeEditorHint}
             title={t.resizeEditorHint}
+            data-no-drag=""
             onPointerDown={startResize('y')}
             onPointerMove={handleResizeMove}
             onPointerUp={handleResizeUp}
@@ -679,7 +583,11 @@ export function Printer(props: PrinterProps) {
           <div className="printer__formats">
             <div className="printer__format-bar">
               <div className="printer__format-main">
-                <FormatPicker value={format} t={t} onChange={handleApplyFormat} />
+                <FormatPicker
+                  value={format}
+                  t={t}
+                  onChange={(nextFormat) => editorRef.current?.applyFormat(nextFormat)}
+                />
               </div>
               <input
                 ref={fileInputRef}
@@ -689,21 +597,22 @@ export function Printer(props: PrinterProps) {
                 hidden
                 onChange={(event) => {
                   if (event.target.files && event.target.files.length > 0) {
-                    props.onAddImages(event.target.files);
+                    props.onInsertImages(event.target.files, editorRef.current?.getCursorAnchor());
                   }
                   event.target.value = '';
                 }}
               />
               <button
                 type="button"
-                className={`well-img-btn ${images.length > 0 ? 'has-images' : ''}`}
-                disabled={images.length >= MAX_RECEIPT_IMAGES}
+                className={`well-img-btn ${imageCount > 0 ? 'has-images' : ''}`}
+                disabled={imageCount >= MAX_RECEIPT_IMAGES}
+                onMouseDown={(event) => event.preventDefault()}
                 onClick={() => fileInputRef.current?.click()}
-                title={images.length >= MAX_RECEIPT_IMAGES ? t.imageLimitHint : t.addImage}
+                title={imageCount >= MAX_RECEIPT_IMAGES ? t.imageLimitHint : t.addImage}
                 aria-label={t.addImage}
               >
                 <ImagePlus size={14} strokeWidth={1.9} />
-                {images.length > 0 && <span className="well-img-btn__count">{images.length}</span>}
+                {imageCount > 0 && <span className="well-img-btn__count">{imageCount}</span>}
               </button>
             </div>
           </div>
@@ -824,7 +733,9 @@ export function Printer(props: PrinterProps) {
                                         <AccentOptionIcon accent={item.accent} />
                                       </span>
                                     )}
-                                    <span className="archive-item__title">{item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}</span>
+                                    <span className="archive-item__title">
+                                      {item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}
+                                    </span>
                                   </div>
                                   <div className="archive-item__meta">
                                     {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
@@ -927,7 +838,9 @@ export function Printer(props: PrinterProps) {
                                         <AccentOptionIcon accent={item.accent} />
                                       </span>
                                     )}
-                                    <span className="archive-item__title">{item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}</span>
+                                    <span className="archive-item__title">
+                                      {item.title.trim() || firstLine || (imgCount > 0 ? `[图片 ×${imgCount}]` : '—')}
+                                    </span>
                                   </div>
                                   <div className="archive-item__meta">
                                     {formatSerialNumber(item.serialNumber)} · {formatReceiptShortDateTime(item.createdAt)}
@@ -1024,6 +937,7 @@ export function Printer(props: PrinterProps) {
             aria-orientation="horizontal"
             aria-label={t.resizeEditorHint}
             title={t.resizeEditorHint}
+            data-no-drag=""
             onPointerDown={startResize('y')}
             onPointerMove={handleResizeMove}
             onPointerUp={handleResizeUp}
@@ -1035,7 +949,7 @@ export function Printer(props: PrinterProps) {
         </>
       )}
 
-      <div className="printer__mouth">
+      <div className="printer__mouth" data-no-drag={phase === 'ready' ? '' : undefined}>
         <div className="printer__lip" aria-hidden="true">
           <span className="printer__lip-paper" />
         </div>
@@ -1057,6 +971,7 @@ export function Printer(props: PrinterProps) {
         className={`printer__edge-resize printer__edge-resize--right ${resizingAxis === 'x' ? 'is-dragging' : ''}`}
         title={t.resizeEditorHint}
         aria-hidden="true"
+        data-no-drag=""
         onPointerDown={startResize('x')}
         onPointerMove={handleResizeMove}
         onPointerUp={handleResizeUp}
@@ -1067,6 +982,7 @@ export function Printer(props: PrinterProps) {
         className={`printer__edge-resize printer__edge-resize--corner ${resizingAxis === 'xy' ? 'is-dragging' : ''}`}
         title={t.resizeEditorHint}
         aria-hidden="true"
+        data-no-drag=""
         onPointerDown={startResize('xy')}
         onPointerMove={handleResizeMove}
         onPointerUp={handleResizeUp}

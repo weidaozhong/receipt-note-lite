@@ -7,7 +7,7 @@ import {
   savePersistedState,
   subscribeStateUpdates,
 } from '../utils/tauri-bridge';
-import { toggleChecklistLine } from '../utils/format';
+import { blocksToContent, receiptToBlocks, toggleChecklistBlock } from '../utils/blocks';
 
 type StateUpdater = (prev: PersistedState) => PersistedState;
 
@@ -105,8 +105,11 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
         commit((prev) => {
           const target = prev.receipts.find((item) => item.id === id);
           if (!target) return prev;
+          const currentBlocks = receiptToBlocks(target);
+          const nextBlocks = toggleChecklistBlock(currentBlocks, lineIndex);
           return patchReceipt(prev, id, {
-            content: toggleChecklistLine(target.content, lineIndex),
+            blocks: nextBlocks,
+            content: blocksToContent(nextBlocks),
             updatedAt: Date.now(),
           });
         }),

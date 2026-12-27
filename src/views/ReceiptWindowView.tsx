@@ -132,6 +132,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
           void emitLoadDraft({
             title: receipt.title,
             content: receipt.content,
+            blocks: receipt.blocks,
             images: receipt.images,
             format: receipt.format,
           })

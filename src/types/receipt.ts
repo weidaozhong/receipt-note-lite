@@ -34,6 +34,10 @@ export type ShortcutMap = Record<ShortcutActionId, string>;
 
 export type CloseActionId = 'tray' | 'exit';
 
+export type ReceiptBlock =
+  | { id: string; type: 'text'; kind: ListFormatId; text: string; checked?: boolean }
+  | { id: string; type: 'image'; src: string };
+
 export interface ReceiptItem {
   /** 唯一标识 */
   id: string;
@@ -41,11 +45,13 @@ export interface ReceiptItem {
   serialNumber: number;
   /** 可选标题 */
   title: string;
-  /** 正文内容（按换行拆行） */
+  /** 正文内容（按换行拆行，同步镜像用于搜索与旧版兼容） */
   content: string;
-  /** 列表排版格式（新版默认按行混合解析，此字段兼容旧版小票） */
+  /** 富文本图文混排块序列（精确保存每行格式、勾选态与任意位置插图） */
+  blocks?: ReceiptBlock[];
+  /** 列表排版格式（新版按块混排，此字段兼容旧版小票） */
   format: ListFormatId;
-  /** 附带的图片列表（压缩后的 data URL，最多 4 张） */
+  /** 附带的图片列表（最多 4 张，同步镜像用于存储与清理） */
   images?: string[];
   /** 创建时间戳（毫秒） */
   createdAt: number;

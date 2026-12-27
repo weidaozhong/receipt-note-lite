@@ -30,6 +30,8 @@ export interface I18nStrings {
   archivePinLimit: string;
   addImage: string;
   removeImage: string;
+  moveImageUp: string;
+  moveImageDown: string;
   imageLimitHint: string;
   imageDropHint: string;
   sideFeedReady: string;
@@ -59,6 +61,7 @@ export interface I18nStrings {
   pinNote: string;
   unpinNote: string;
   archiveNote: string;
+  clearCompletedItems: string;
   deleteNote: string;
   confirmDelete: string;
   deleteConfirmTitle: string;
@@ -165,8 +168,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: '置顶归档',
     unpinArchive: '取消置顶',
     archivePinLimit: '最多置顶 3 条',
-    addImage: '添加图片（支持粘贴或拖入，最多 4 张）',
+    addImage: '在光标处插入图片（支持粘贴或拖入，最多 4 张）',
     removeImage: '移除图片',
+    moveImageUp: '图片上移',
+    moveImageDown: '图片下移',
     imageLimitHint: '最多 4 张图',
     imageDropHint: '松开即可插入图片',
     sideFeedReady: '长小票已就绪',
@@ -196,6 +201,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '置顶',
     unpinNote: '取消置顶',
     archiveNote: '归档',
+    clearCompletedItems: '清理已完成项',
     deleteNote: '直接删除',
     confirmDelete: '确认删除',
     deleteConfirmTitle: '确认删除这张小票？',
@@ -333,8 +339,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: '置頂封存',
     unpinArchive: '取消置頂',
     archivePinLimit: '最多置頂 3 條',
-    addImage: '插入圖片（支援貼上或拖曳，最多 4 張）',
+    addImage: '在游標處插入圖片（支援貼上或拖曳，最多 4 張）',
     removeImage: '移除圖片',
+    moveImageUp: '圖片上移',
+    moveImageDown: '圖片下移',
     imageLimitHint: '最多 4 張圖',
     imageDropHint: '放開即可插入圖片',
     sideFeedReady: '長小票已就緒',
@@ -364,6 +372,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '置頂',
     unpinNote: '取消置頂',
     archiveNote: '封存',
+    clearCompletedItems: '清理已完成項',
     deleteNote: '直接刪除',
     confirmDelete: '確認刪除',
     deleteConfirmTitle: '確認刪除這張小票？',
@@ -501,8 +510,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: 'Pin archived note',
     unpinArchive: 'Unpin archived note',
     archivePinLimit: 'Up to 3 pinned',
-    addImage: 'Attach image (paste or drop, max 4)',
+    addImage: 'Insert image at cursor (paste or drop, max 4)',
     removeImage: 'Remove image',
+    moveImageUp: 'Move image up',
+    moveImageDown: 'Move image down',
     imageLimitHint: 'Max 4 images',
     imageDropHint: 'Drop image to attach',
     sideFeedReady: 'Ready to tear',
@@ -532,6 +543,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: 'Pin',
     unpinNote: 'Unpin',
     archiveNote: 'Archive',
+    clearCompletedItems: 'Clear completed',
     deleteNote: 'Delete',
     confirmDelete: 'Confirm Delete',
     deleteConfirmTitle: 'Delete this receipt?',
@@ -669,8 +681,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: 'アーカイブ固定',
     unpinArchive: '固定解除',
     archivePinLimit: '固定は最大 3 件',
-    addImage: '画像を追加（貼付・ドロップ可、最大 4 枚）',
+    addImage: 'カーソル位置に画像を挿入（貼付・ドロップ可、最大 4 枚）',
     removeImage: '画像を削除',
+    moveImageUp: '画像を上へ',
+    moveImageDown: '画像を下へ',
     imageLimitHint: '最大 4 枚',
     imageDropHint: 'ドロップして画像を追加',
     sideFeedReady: '切り取り準備完了',
@@ -700,6 +714,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinNote: '固定',
     unpinNote: '解除',
     archiveNote: '保管',
+    clearCompletedItems: '完了済みを整理',
     deleteNote: '削除',
     confirmDelete: '削除する',
     deleteConfirmTitle: 'このメモを削除しますか？',

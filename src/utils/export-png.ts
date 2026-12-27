@@ -1,11 +1,7 @@
-import type { ReceiptItem } from '../types/receipt';
+import type { ReceiptBlock, ReceiptItem } from '../types/receipt';
 import { FONT_FAMILY_CSS, PAPER_THEMES, RECEIPT_WIDTH_PX, TEXT_SIZE_PX } from '../constants/themes';
-import {
-  formatReceiptDateTime,
-  formatSerialNumber,
-  generateBarcodeBars,
-  parseReceiptLines,
-} from './format';
+import { computeNumberedLabels, receiptToBlocks } from './blocks';
+import { formatReceiptDateTime, formatSerialNumber, generateBarcodeBars } from './format';
 import { isTauriRuntime, resolveReceiptImageSrc, savePngWithNativeDialog } from './tauri-bridge';
 
 interface SaveFilePickerWritable {
@@ -56,9 +52,6 @@ function drawRoundedRectPath(ctx: CanvasRenderingContext2D, x: number, y: number
   ctx.closePath();
 }
 
-/**
- * 按最大宽度将中英文混合文本拆分为多行，确保导出图片与屏幕折行一致
- */
 function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   if (!text) return [''];
   const result: string[] = [];
@@ -77,9 +70,6 @@ function wrapText(ctx: CanvasRenderingContext2D, text: string, maxWidth: number)
   return result;
 }
 
-/**
- * 绘制上下锯齿边缘的热敏纸路径
- */
 function traceSerratedPaperPath(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number): void {
   const toothW = 9;
   const toothH = 4.5;
@@ -100,9 +90,6 @@ function traceSerratedPaperPath(ctx: CanvasRenderingContext2D, x: number, y: num
   ctx.closePath();
 }
 
-/**
- * 绘制顶部纸胶带或星章/贴纸装饰
- */
 function drawAccent(ctx: CanvasRenderingContext2D, receipt: ReceiptItem, px: number, py: number, pw: number): void {
   if (receipt.accent === 'none') return;
 
@@ -154,7 +141,7 @@ function drawAccent(ctx: CanvasRenderingContext2D, receipt: ReceiptItem, px: num
     ctx.beginPath();
     for (let i = 0; i < 5; i += 1) {
       const a1 = ((i * 72 - 90) * Math.PI) / 180;
-      const a2 = ((i * 72 + 36 - 90) * Math.PI) / 180;
+      const a2 = (((i * 72 + 36) - 90) * Math.PI) / 180;
       const fn = i === 0 ? 'moveTo' : 'lineTo';
       ctx[fn](Math.cos(a1) * 9.5, Math.sin(a1) * 9.5);
       ctx.lineTo(Math.cos(a2) * 4.2, Math.sin(a2) * 4.2);
@@ -200,8 +187,13 @@ function drawAccent(ctx: CanvasRenderingContext2D, receipt: ReceiptItem, px: num
   ctx.restore();
 }
 
+type ExportItem =
+  | { type: 'blank' }
+  | { type: 'text'; kind: Extract<ReceiptBlock, { type: 'text' }>['kind']; checked: boolean; prefix: string; gutterW: number; wrapped: string[] }
+  | { type: 'image'; img: HTMLImageElement; height: number };
+
 /**
- * 零依赖将单张热敏小票（含混排格式与图文附件）导出为 2× 高清透明底 PNG 图片，并弹出系统「另存为」窗口
+ * 零依赖按块顺序将热敏小票（含混排格式与任意位置插图）导出为 2× 高清 PNG 并弹出系统「另存为」窗口
  */
 export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean> {
   const paper = PAPER_THEMES[receipt.paperColor] ?? PAPER_THEMES.thermal;
@@ -215,18 +207,29 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
   const margin = 24;
   const padX = 16;
   const innerW = paperWidth - padX * 2;
-  const lines = parseReceiptLines(receipt.content, receipt.format);
-  const contentLines = lines.filter((item) => item.text.trim().length > 0);
-  const checklistLines = contentLines.filter((item) => item.kind === 'checklist');
-  const doneCount = checklistLines.filter((item) => item.checked).length;
+  const blocks = receiptToBlocks(receipt);
+  const numberedLabels = computeNumberedLabels(blocks);
 
-  const resolvedUrls = await Promise.all((receipt.images ?? []).map((src) => resolveReceiptImageSrc(src)));
-  const loadedImages = (
-    await Promise.all(resolvedUrls.filter((u): u is string => Boolean(u)).map((url) => loadImageElement(url)))
-  ).filter((img): img is HTMLImageElement => Boolean(img));
-  const totalItems = contentLines.length + (contentLines.length === 0 ? loadedImages.length : 0);
+  const textBlocks = blocks.filter(
+    (b): b is Extract<ReceiptBlock, { type: 'text' }> => b.type === 'text' && b.text.trim().length > 0,
+  );
+  const checklistBlocks = textBlocks.filter((b) => b.kind === 'checklist');
+  const doneCount = checklistBlocks.filter((b) => b.checked).length;
+  const imageCount = blocks.filter((b) => b.type === 'image').length;
+  const totalItems = textBlocks.length + (textBlocks.length === 0 ? imageCount : 0);
 
-  // 先用离屏上下文测量准确高度，避免底部留白或截断
+  // 预加载全部图片块
+  const imageMap = new Map<string, HTMLImageElement>();
+  await Promise.all(
+    blocks.map(async (b) => {
+      if (b.type !== 'image') return;
+      const url = await resolveReceiptImageSrc(b.src);
+      if (!url) return;
+      const img = await loadImageElement(url);
+      if (img) imageMap.set(b.id, img);
+    }),
+  );
+
   const measureCanvas = document.createElement('canvas');
   const mctx = measureCanvas.getContext('2d');
   if (!mctx) return false;
@@ -235,50 +238,53 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
   const wrappedTitle = receipt.title.trim() ? wrapText(mctx, receipt.title.trim(), innerW) : [];
 
   mctx.font = bodyFont;
-  const renderedRows = lines.map((line) => {
-    if (!line.text.trim()) {
-      return { blank: true as const, kind: line.kind, checked: false, prefix: '', gutterW: 0, wrapped: [] as string[] };
+  const exportItems: ExportItem[] = [];
+  for (const block of blocks) {
+    if (block.type === 'image') {
+      const img = imageMap.get(block.id);
+      if (!img) continue;
+      const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
+      const height = Math.min(220, Math.max(72, Math.round(innerW * ratio)));
+      exportItems.push({ type: 'image', img, height });
+      continue;
     }
+    if (!block.text.trim()) {
+      exportItems.push({ type: 'blank' });
+      continue;
+    }
+    const prefix =
+      block.kind === 'bullet'
+        ? '•'
+        : block.kind === 'dash'
+          ? '—'
+          : block.kind === 'numbered'
+            ? numberedLabels.get(block.id) ?? '1.'
+            : '';
     const gutterW =
-      line.kind === 'plain' ? 0 : line.kind === 'numbered' ? Math.max(24, Math.ceil(mctx.measureText(line.prefix).width) + 8) : 20;
-    return {
-      blank: false as const,
-      kind: line.kind,
-      checked: line.checked,
-      prefix: line.prefix,
+      block.kind === 'plain' ? 0 : block.kind === 'numbered' ? Math.max(24, Math.ceil(mctx.measureText(prefix).width) + 8) : 20;
+    exportItems.push({
+      type: 'text',
+      kind: block.kind,
+      checked: Boolean(block.checked),
+      prefix,
       gutterW,
-      wrapped: wrapText(mctx, line.text, innerW - gutterW),
-    };
-  });
-
-  // 计算图文区高度
-  let imagesBlockH = 0;
-  let singleImgH = 0;
-  const gridGap = 6;
-  const gridCellW = (innerW - gridGap) / 2;
-  const gridCellH = Math.round(gridCellW * 0.78);
-  if (loadedImages.length === 1) {
-    const img = loadedImages[0];
-    const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
-    singleImgH = Math.min(220, Math.max(72, Math.round(innerW * ratio)));
-    imagesBlockH = (contentLines.length > 0 ? 8 : 0) + singleImgH + 4;
-  } else if (loadedImages.length > 1) {
-    const rowsCount = Math.ceil(loadedImages.length / 2);
-    imagesBlockH = (contentLines.length > 0 ? 8 : 0) + rowsCount * gridCellH + (rowsCount - 1) * gridGap + 4;
+      wrapped: wrapText(mctx, block.text, innerW - gutterW),
+    });
   }
 
-  let paperH = 22 + 16; // 顶部锯齿与品牌行
+  let paperH = 22 + 16;
   if (receipt.showDateTime) paperH += 16;
-  paperH += 18; // 分隔线
+  paperH += 18;
   if (wrappedTitle.length > 0) paperH += wrappedTitle.length * (lineHeight + 2) + 6;
-  for (const row of renderedRows) {
-    paperH += row.blank ? Math.round(fontSize * 0.6) : row.wrapped.length * lineHeight + 3;
+  for (const item of exportItems) {
+    if (item.type === 'blank') paperH += Math.round(fontSize * 0.6);
+    else if (item.type === 'image') paperH += item.height + 12;
+    else paperH += item.wrapped.length * lineHeight + 3;
   }
-  paperH += imagesBlockH;
-  paperH += 20; // 底部分隔线
-  paperH += 18; // 汇总行
+  paperH += 20;
+  paperH += 18;
   if (receipt.showBarcode) paperH += 48;
-  paperH += 22; // 底部留白与锯齿
+  paperH += 22;
 
   const dpr = 2;
   const canvasW = paperWidth + margin * 2;
@@ -291,7 +297,6 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
   if (!ctx) return false;
   ctx.scale(dpr, dpr);
 
-  // 柔和阴影 + 锯齿热敏纸底
   ctx.save();
   ctx.shadowColor = 'rgba(55, 42, 28, 0.2)';
   ctx.shadowBlur = 16;
@@ -305,7 +310,6 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
   const py = margin;
   let cursorY = py + 24;
 
-  // 票头品牌与流水号
   const serialOffsetRight = receipt.accent.startsWith('sticker-') ? 24 : 0;
   ctx.font = `800 ${monoFont}`;
   ctx.fillStyle = paper.ink;
@@ -339,7 +343,6 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
   drawDashedRule(cursorY + 6);
   cursorY += 16;
 
-  // 标题
   if (wrappedTitle.length > 0) {
     ctx.font = titleFont;
     ctx.fillStyle = paper.ink;
@@ -350,20 +353,41 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
     cursorY += 4;
   }
 
-  // 正文与混排清单
   ctx.font = bodyFont;
-  for (const row of renderedRows) {
-    if (row.blank) {
+  for (const item of exportItems) {
+    if (item.type === 'blank') {
       cursorY += Math.round(fontSize * 0.6);
       continue;
     }
 
-    if (row.kind === 'checklist') {
+    if (item.type === 'image') {
+      cursorY += 5;
+      ctx.save();
+      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, item.height, 6);
+      ctx.clip();
+      ctx.fillStyle = 'rgba(0, 0, 0, 0.03)';
+      ctx.fillRect(px + padX, cursorY, innerW, item.height);
+      const scale = Math.min(innerW / Math.max(1, item.img.naturalWidth), item.height / Math.max(1, item.img.naturalHeight));
+      const dw = item.img.naturalWidth * scale;
+      const dh = item.img.naturalHeight * scale;
+      ctx.drawImage(item.img, px + padX + (innerW - dw) / 2, cursorY + (item.height - dh) / 2, dw, dh);
+      ctx.restore();
+      ctx.save();
+      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, item.height, 6);
+      ctx.strokeStyle = paper.divider;
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.restore();
+      cursorY += item.height + 7;
+      continue;
+    }
+
+    if (item.kind === 'checklist') {
       const boxY = cursorY + Math.round((lineHeight - 12) / 2);
       ctx.save();
       ctx.strokeStyle = paper.ink;
       ctx.lineWidth = 1.3;
-      if (row.checked) {
+      if (item.checked) {
         ctx.fillStyle = paper.ink;
         ctx.globalAlpha = 0.78;
         ctx.fillRect(px + padX, boxY, 12, 12);
@@ -379,22 +403,22 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
         ctx.strokeRect(px + padX, boxY, 12, 12);
       }
       ctx.restore();
-    } else if (row.prefix) {
+    } else if (item.prefix) {
       ctx.fillStyle = paper.inkMuted;
-      ctx.fillText(row.prefix, px + padX, cursorY);
+      ctx.fillText(item.prefix, px + padX, cursorY);
     }
 
-    ctx.fillStyle = row.checked ? paper.inkMuted : paper.ink;
-    for (const seg of row.wrapped) {
-      ctx.fillText(seg, px + padX + row.gutterW, cursorY);
-      if (row.checked) {
+    ctx.fillStyle = item.checked ? paper.inkMuted : paper.ink;
+    for (const seg of item.wrapped) {
+      ctx.fillText(seg, px + padX + item.gutterW, cursorY);
+      if (item.checked) {
         const w = ctx.measureText(seg).width;
         ctx.save();
         ctx.strokeStyle = paper.inkMuted;
         ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.moveTo(px + padX + row.gutterW, cursorY + fontSize * 0.58);
-        ctx.lineTo(px + padX + row.gutterW + w, cursorY + fontSize * 0.58);
+        ctx.moveTo(px + padX + item.gutterW, cursorY + fontSize * 0.58);
+        ctx.lineTo(px + padX + item.gutterW + w, cursorY + fontSize * 0.58);
         ctx.stroke();
         ctx.restore();
       }
@@ -403,65 +427,16 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
     cursorY += 3;
   }
 
-  // 绘制附图
-  if (loadedImages.length > 0) {
-    if (contentLines.length > 0) cursorY += 8;
-    if (loadedImages.length === 1) {
-      const img = loadedImages[0];
-      ctx.save();
-      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, singleImgH, 6);
-      ctx.clip();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.03)';
-      ctx.fillRect(px + padX, cursorY, innerW, singleImgH);
-      const scale = Math.min(innerW / Math.max(1, img.naturalWidth), singleImgH / Math.max(1, img.naturalHeight));
-      const dw = img.naturalWidth * scale;
-      const dh = img.naturalHeight * scale;
-      ctx.drawImage(img, px + padX + (innerW - dw) / 2, cursorY + (singleImgH - dh) / 2, dw, dh);
-      ctx.restore();
-      ctx.save();
-      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, singleImgH, 6);
-      ctx.strokeStyle = paper.divider;
-      ctx.lineWidth = 1;
-      ctx.stroke();
-      ctx.restore();
-      cursorY += singleImgH + 4;
-    } else {
-      loadedImages.forEach((img, idx) => {
-        const col = idx % 2;
-        const r = Math.floor(idx / 2);
-        const cx = px + padX + col * (gridCellW + gridGap);
-        const cy = cursorY + r * (gridCellH + gridGap);
-        ctx.save();
-        drawRoundedRectPath(ctx, cx, cy, gridCellW, gridCellH, 6);
-        ctx.clip();
-        const scale = Math.max(gridCellW / Math.max(1, img.naturalWidth), gridCellH / Math.max(1, img.naturalHeight));
-        const dw = img.naturalWidth * scale;
-        const dh = img.naturalHeight * scale;
-        ctx.drawImage(img, cx + (gridCellW - dw) / 2, cy + (gridCellH - dh) / 2, dw, dh);
-        ctx.restore();
-        ctx.save();
-        drawRoundedRectPath(ctx, cx, cy, gridCellW, gridCellH, 6);
-        ctx.strokeStyle = paper.divider;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-        ctx.restore();
-      });
-      const rowsCount = Math.ceil(loadedImages.length / 2);
-      cursorY += rowsCount * gridCellH + (rowsCount - 1) * gridGap + 4;
-    }
-  }
-
   drawDashedRule(cursorY + 6);
   cursorY += 16;
 
-  // 底部汇总与条形码
   ctx.font = monoFont;
   ctx.fillStyle = paper.inkMuted;
   ctx.fillText(`ITEMS ${String(totalItems).padStart(2, '0')}`, px + padX, cursorY);
   ctx.textAlign = 'right';
   const rightSummary =
-    checklistLines.length > 0
-      ? `DONE ${String(doneCount).padStart(2, '0')}/${String(checklistLines.length).padStart(2, '0')}`
+    checklistBlocks.length > 0
+      ? `DONE ${String(doneCount).padStart(2, '0')}/${String(checklistBlocks.length).padStart(2, '0')}`
       : '* KEEP NEARBY *';
   ctx.fillText(rightSummary, px + paperWidth - padX, cursorY);
   ctx.textAlign = 'left';
@@ -490,20 +465,17 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
     ctx.textAlign = 'left';
   }
 
-  // 胶带 / 贴纸放在纸面最上层
   drawAccent(ctx, receipt, px, py, paperWidth);
 
   const fileName = buildDefaultPngFileName(receipt);
   const blob = await canvasToPngBlob(canvas);
   if (!blob) return false;
 
-  // 1. Tauri Windows 桌面端：调用原生系统「另存为」对话框
   if (isTauriRuntime()) {
     const buffer = await blob.arrayBuffer();
     return savePngWithNativeDialog(fileName, new Uint8Array(buffer));
   }
 
-  // 2. 现代浏览器预览端：优先调用 showSaveFilePicker 弹出系统保存位置选择窗
   const pickerWin = window as WindowWithFilePicker;
   if (typeof pickerWin.showSaveFilePicker === 'function') {
     try {

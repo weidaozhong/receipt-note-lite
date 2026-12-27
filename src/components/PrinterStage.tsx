@@ -1,12 +1,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { PenLine, Printer as PrinterIcon, RotateCcw, Scissors, X } from 'lucide-react';
-import type { ListFormatId, PersistedState, ReceiptItem, ShortcutMap } from '../types/receipt';
+import type { ListFormatId, PersistedState, ReceiptBlock, ReceiptItem, ShortcutMap } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import { PRINTER_THEMES } from '../constants/themes';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { useAppUpdater } from '../hooks/use-app-updater';
 import { useDragIntent } from '../hooks/use-drag-intent';
-import { detectFormatAtCursor, materializeInlineFormat } from '../utils/format';
+import {
+  blocksToContent,
+  blocksToImages,
+  createTextBlock,
+  hasBlockContent,
+  insertImagesAtCursor,
+  receiptToBlocks,
+  trimBlocksForPrint,
+} from '../utils/blocks';
 import { compressImageFiles } from '../utils/image-attach';
 import {
   playArchiveSound,
@@ -24,14 +32,17 @@ import { matchesShortcut } from '../utils/shortcuts';
 import {
   focusReceiptWindow,
   hideCurrentWindow,
+  openImagePreviewWindow,
   startCurrentWindowDrag,
   subscribeLoadDraft,
   subscribePrinterSummoned,
   syncAutostart,
   syncGlobalShortcuts,
 } from '../utils/tauri-bridge';
+import { ImageLightbox } from './ImageLightbox';
 import { Printer, type PrinterTab, type PrintPhase } from './Printer';
 import { ReceiptPaper } from './ReceiptPaper';
+import { type RichReceiptEditorHandle } from './RichReceiptEditor';
 import { SettingsPanel } from './SettingsPanel';
 
 interface PrinterStageProps {
@@ -41,6 +52,7 @@ interface PrinterStageProps {
   isDesktopWindow: boolean;
   sideOnLeft?: boolean;
   onBeforeSideOpen?: () => Promise<void> | void;
+  onDragStartOverride?: () => void;
   onTearOff: (receipt: ReceiptItem, paperRect: DOMRect) => Promise<void>;
   onToggleStack: () => void;
   onMinimize: () => void;
@@ -59,38 +71,35 @@ function createReceiptId(): string {
 }
 
 const DRAFT_STORAGE_KEY = 'receipt-note-lite-draft-v1';
-const VALID_FORMATS = new Set<ListFormatId>(['plain', 'checklist', 'bullet', 'dash', 'numbered']);
 /** 机身 90% 基准缩放系数：将原 90% 尺寸作为新的 100% 默认尺寸 */
 const BASE_BODY_SCALE = 0.9;
 
-function loadSavedDraft(): { title: string; content: string; format: ListFormatId; images: string[] } {
+function loadSavedDraft(): { title: string; blocks: ReceiptBlock[] } {
   try {
     const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
-    if (!raw) return { title: '', content: '', format: 'plain', images: [] };
+    if (!raw) return { title: '', blocks: [createTextBlock()] };
     const parsed = JSON.parse(raw) as Partial<{
       title: string;
       content: string;
       format: ListFormatId;
-      images: unknown;
+      images: string[];
+      blocks: ReceiptBlock[];
     }>;
-    const loadedContent = typeof parsed.content === 'string' ? parsed.content.slice(0, 2000) : '';
-    const loadedFormat = parsed.format && VALID_FORMATS.has(parsed.format) ? parsed.format : 'plain';
-    const loadedImages = Array.isArray(parsed.images)
-      ? parsed.images.filter((src): src is string => typeof src === 'string' && src.startsWith('data:image/')).slice(0, 4)
-      : [];
-    return {
-      title: typeof parsed.title === 'string' ? parsed.title.slice(0, 60) : '',
-      content: loadedContent,
-      format: loadedContent ? detectFormatAtCursor(loadedContent, loadedContent.length) : loadedFormat,
-      images: loadedImages,
-    };
+    const title = typeof parsed.title === 'string' ? parsed.title.slice(0, 60) : '';
+    const blocks = receiptToBlocks({
+      content: typeof parsed.content === 'string' ? parsed.content.slice(0, 2000) : '',
+      format: parsed.format ?? 'plain',
+      images: Array.isArray(parsed.images) ? parsed.images : undefined,
+      blocks: Array.isArray(parsed.blocks) ? parsed.blocks : undefined,
+    });
+    return { title, blocks };
   } catch {
-    return { title: '', content: '', format: 'plain', images: [] };
+    return { title: '', blocks: [createTextBlock()] };
   }
 }
 
 /**
- * 打印机舞台：机身（新建 / 打开）+ 首次轻引导 + 下方/右侧出纸 + 设置面板
+ * 打印机舞台：全机身可拖拽 + 富块编辑器 + 左右合页完整预览 + 设置面板
  */
 export function PrinterStage({
   state,
@@ -99,6 +108,7 @@ export function PrinterStage({
   isDesktopWindow,
   sideOnLeft = false,
   onBeforeSideOpen,
+  onDragStartOverride,
   onTearOff,
   onToggleStack,
   onMinimize,
@@ -109,43 +119,48 @@ export function PrinterStage({
   const [activeTab, setActiveTab] = useState<PrinterTab>('new');
   const [initialDraft] = useState(loadSavedDraft);
   const [title, setTitle] = useState(initialDraft.title);
-  const [content, setContent] = useState(initialDraft.content);
-  const [images, setImages] = useState<string[]>(initialDraft.images);
-  const [format, setFormat] = useState<ListFormatId>(initialDraft.format);
+  const [blocks, setBlocks] = useState<ReceiptBlock[]>(initialDraft.blocks);
+  const [format, setFormat] = useState<ListFormatId>(() => {
+    const first = initialDraft.blocks.find((b) => b.type === 'text');
+    return first && first.type === 'text' ? first.kind : 'plain';
+  });
   const [printerExpanded, setPrinterExpanded] = useState(false);
   const [job, setJob] = useState<PrintJob | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
-  const [clearedDraft, setClearedDraft] = useState<{ title: string; content: string; images: string[] } | null>(null);
+  const [clearedDraft, setClearedDraft] = useState<{ title: string; blocks: ReceiptBlock[] } | null>(null);
+  const [previewLightboxSrc, setPreviewLightboxSrc] = useState<string | null>(null);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
-  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const editorRef = useRef<RichReceiptEditorHandle | null>(null);
   const lastSettingsTriggerRef = useRef<HTMLElement | null>(null);
   const panelUnmountTimerRef = useRef<number>(0);
   const clearUndoTimerRef = useRef<number>(0);
   const jobRef = useRef<PrintJob | null>(null);
   jobRef.current = job;
+  const blocksRef = useRef<ReceiptBlock[]>(blocks);
+  blocksRef.current = blocks;
 
   const sound = settings.soundEnabled;
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
   const updater = useAppUpdater();
 
-  // 自动暂存未打印草稿（含附图），避免意外重启或直接退出后半截内容丢失
+  // 自动暂存未打印草稿（含块结构与图片位置）
   useEffect(() => {
     const timer = window.setTimeout(() => {
       try {
-        if (!title && !content && images.length === 0) {
+        if (!title && !hasBlockContent(blocks)) {
           window.localStorage.removeItem(DRAFT_STORAGE_KEY);
         } else {
-          window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ title, content, format, images }));
+          window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ title, blocks }));
         }
       } catch {
         // 存储配额受限时静默忽略
       }
     }, 240);
     return () => window.clearTimeout(timer);
-  }, [title, content, format, images]);
+  }, [title, blocks]);
 
   useEffect(() => {
     preloadSounds(sound);
@@ -179,11 +194,10 @@ export function PrinterStage({
 
   const focusEditor = useCallback(() => {
     requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+      editorRef.current?.focus('end');
     });
   }, []);
 
-  // 按下 Ctrl+Space（或点托盘/再次打开图标）唤出时，立刻切回「新建」并聚焦正文输入框
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
@@ -201,17 +215,14 @@ export function PrinterStage({
     };
   }, [focusEditor]);
 
-  // 监听来自任意桌面小票的「载入重打」请求
   useEffect(() => {
     let unlisten: (() => void) | null = null;
     let disposed = false;
     void subscribeLoadDraft((draft) => {
-      const materialized = materializeInlineFormat(draft.content, draft.format);
+      const nextBlocks = receiptToBlocks(draft);
       setActiveTab('new');
       setTitle(draft.title);
-      setContent(materialized);
-      setImages(draft.images ?? []);
-      setFormat(detectFormatAtCursor(materialized, materialized.length));
+      setBlocks(nextBlocks);
       setSettingsOpen(false);
       focusEditor();
     }).then((fn) => {
@@ -256,28 +267,30 @@ export function PrinterStage({
     }
   }, [onTearOff, sound]);
 
-  const handleAddImages = useCallback(
-    async (files: FileList | File[]) => {
-      const added = await compressImageFiles(files, images.length);
+  const handleInsertImages = useCallback(
+    async (files: FileList | File[], anchor?: { blockId: string | null; offset: number | null }) => {
+      const currentImgs = blocksToImages(blocksRef.current).length;
+      const added = await compressImageFiles(files, currentImgs);
       if (added.length === 0) return;
       playClickSound(sound);
       setClearedDraft(null);
-      setImages((prev) => [...prev, ...added].slice(0, 4));
-    },
-    [images.length, sound],
-  );
-
-  const handleRemoveImage = useCallback(
-    (index: number) => {
-      playClickSound(sound);
-      setImages((prev) => prev.filter((_, idx) => idx !== index));
+      const result = insertImagesAtCursor(
+        blocksRef.current,
+        anchor?.blockId ?? null,
+        anchor?.offset ?? null,
+        added,
+      );
+      setBlocks(result.blocks);
+      requestAnimationFrame(() => {
+        editorRef.current?.focusBlock(result.focusBlockId, result.focusOffset);
+      });
     },
     [sound],
   );
 
   const handlePrint = useCallback(async () => {
-    const trimmed = content.replace(/\s+$/, '');
-    if (!trimmed.trim() && images.length === 0) return;
+    const trimmedBlocks = trimBlocksForPrint(blocksRef.current);
+    if (trimmedBlocks.length === 0) return;
     if (jobRef.current?.phase === 'feeding' || jobRef.current?.phase === 'handoff') return;
 
     playClickSound(sound);
@@ -289,9 +302,11 @@ export function PrinterStage({
       void actions.updateSettings({ onboardingDismissed: true });
     }
 
-    const lineCount = trimmed ? trimmed.split('\n').length : 0;
-    // 长内容、带图片或拉高机身时从打印机旁侧推出子窗口（靠屏幕右缘时自动切到左侧），避免向下或向右溢出屏幕
-    const sideFeed = lineCount >= 6 || trimmed.length >= 115 || images.length > 0 || printerExpanded;
+    const derivedContent = blocksToContent(trimmedBlocks);
+    const derivedImages = blocksToImages(trimmedBlocks);
+    const lineCount = trimmedBlocks.length;
+    // 长内容、带图片或拉高机身时从打印机旁侧完整推出（左右像合页一样等高平衡）
+    const sideFeed = lineCount >= 5 || derivedContent.length >= 100 || derivedImages.length > 0 || printerExpanded;
     if (sideFeed) {
       setSettingsOpen(false);
       await onBeforeSideOpen?.();
@@ -302,9 +317,9 @@ export function PrinterStage({
       id: createReceiptId(),
       serialNumber: state.nextSerial,
       title: title.trim(),
-      content: trimmed,
-      images: images.length > 0 ? [...images] : undefined,
-      // 混排格式已写入行内前缀，统一按 plain 存储以免强行覆盖无前缀的纯文本段落
+      content: derivedContent,
+      blocks: trimmedBlocks,
+      images: derivedImages.length > 0 ? derivedImages : undefined,
       format: 'plain',
       createdAt: now,
       updatedAt: now,
@@ -326,23 +341,20 @@ export function PrinterStage({
 
     setJob({ phase: 'feeding', receipt, sideFeed });
     setTitle('');
-    setContent('');
-    setImages([]);
+    setBlocks([createTextBlock()]);
     setFormat('plain');
     setClearedDraft(null);
     playPrintFeedSound(sound);
-  }, [actions, content, images, onBeforeSideOpen, printerExpanded, settings, sound, state.nextSerial, tearCurrent, title]);
+  }, [actions, onBeforeSideOpen, printerExpanded, settings, sound, state.nextSerial, tearCurrent, title]);
 
   const handleRetract = useCallback(() => {
     const current = jobRef.current;
     if (!current || current.phase !== 'ready') return;
     playPaperShuffleSound(sound, false);
-    const materialized = materializeInlineFormat(current.receipt.content, current.receipt.format);
+    const restored = receiptToBlocks(current.receipt);
     setActiveTab('new');
     setTitle(current.receipt.title);
-    setContent(materialized);
-    setImages(current.receipt.images ?? []);
-    setFormat(detectFormatAtCursor(materialized, materialized.length));
+    setBlocks(restored);
     setJob(null);
     focusEditor();
   }, [focusEditor, sound]);
@@ -467,6 +479,7 @@ export function PrinterStage({
   const brandDrag = useDragIntent({
     onDragStart: () => {
       if (isDesktopWindow) void startCurrentWindowDrag();
+      else onDragStartOverride?.();
     },
   });
 
@@ -482,10 +495,17 @@ export function PrinterStage({
   } as CSSProperties;
 
   const showOnboarding = !settings.onboardingDismissed && activeReceipts.length === 0 && !job && activeTab === 'new';
+  const hasSideOutput = Boolean(job && job.sideFeed && liveJobReceipt);
+
+  // 右侧完整预览的最大兜底高度（仅防止超出屏幕高度），常规长票全部完整展示不裁切
+  const sideMaxHeight = useMemo(() => {
+    const availH = typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight || 900 : 900;
+    return Math.max(540, Math.round(availH * 0.86));
+  }, []);
 
   return (
     <div
-      className={`printer-stage ${sideOnLeft ? 'printer-stage--side-left' : ''}`}
+      className={`printer-stage ${sideOnLeft ? 'printer-stage--side-left' : ''} ${hasSideOutput ? 'has-side-output' : ''}`}
       style={{ zoom: settings.scale * BASE_BODY_SCALE }}
     >
       <div className="printer-column">
@@ -497,8 +517,7 @@ export function PrinterStage({
           sideFeedActive={Boolean(job?.sideFeed)}
           activeTab={activeTab}
           title={title}
-          content={content}
-          images={images}
+          blocks={blocks}
           canUndoClear={clearedDraft !== null}
           format={format}
           activeReceipts={activeReceipts}
@@ -506,7 +525,7 @@ export function PrinterStage({
           settingsOpen={settingsOpen}
           hasUpdate={updater.hasUpdate}
           showWindowControls={isDesktopWindow}
-          textareaRef={textareaRef}
+          editorRef={editorRef}
           onTabChange={(nextTab) => {
             playClickSound(sound);
             setActiveTab(nextTab);
@@ -516,18 +535,16 @@ export function PrinterStage({
             if (clearedDraft) setClearedDraft(null);
             setTitle(nextTitle);
           }}
-          onContentChange={(nextContent) => {
+          onBlocksChange={(nextBlocks) => {
             if (clearedDraft) setClearedDraft(null);
-            setContent(nextContent);
+            setBlocks(nextBlocks);
           }}
-          onAddImages={(files) => void handleAddImages(files)}
-          onRemoveImage={handleRemoveImage}
+          onInsertImages={(files, anchor) => void handleInsertImages(files, anchor)}
           onClearDraft={() => {
             playPanelSound(sound, false);
-            setClearedDraft({ title, content, images });
+            setClearedDraft({ title, blocks });
             setTitle('');
-            setContent('');
-            setImages([]);
+            setBlocks([createTextBlock()]);
             setFormat('plain');
             window.clearTimeout(clearUndoTimerRef.current);
             clearUndoTimerRef.current = window.setTimeout(() => setClearedDraft(null), 3000);
@@ -538,14 +555,11 @@ export function PrinterStage({
             playRestoreSound(sound);
             window.clearTimeout(clearUndoTimerRef.current);
             setTitle(clearedDraft.title);
-            setContent(clearedDraft.content);
-            setImages(clearedDraft.images);
-            setFormat(detectFormatAtCursor(clearedDraft.content, clearedDraft.content.length));
+            setBlocks(clearedDraft.blocks);
             setClearedDraft(null);
             focusEditor();
           }}
           onFormatChange={(nextFormat) => {
-            playClickSound(sound);
             setFormat(nextFormat);
           }}
           onExpandedChange={setPrinterExpanded}
@@ -585,12 +599,10 @@ export function PrinterStage({
           }}
           onLoadReceipt={(item) => {
             playRestoreSound(sound);
-            const materialized = materializeInlineFormat(item.content, item.format);
+            const restored = receiptToBlocks(item);
             setActiveTab('new');
             setTitle(item.title);
-            setContent(materialized);
-            setImages(item.images ?? []);
-            setFormat(detectFormatAtCursor(materialized, materialized.length));
+            setBlocks(restored);
             focusEditor();
           }}
           onArchiveReceipt={(id) => {
@@ -652,31 +664,36 @@ export function PrinterStage({
           </div>
         )}
 
-        <div className="paper-output" aria-live="polite">
-          {job && !job.sideFeed && liveJobReceipt && (
-            <div
-              className={`paper-output__feed is-${job.phase}`}
-              onAnimationEnd={(event) => {
-                if (event.animationName === 'paper-feed' || event.animationName === 'paper-fade-in') {
-                  setJob((prev) => (prev && prev.phase === 'feeding' ? { ...prev, phase: 'ready' } : prev));
-                }
-              }}
-            >
-              <div ref={paperRef} className="paper-output__paper">
-                <ReceiptPaper receipt={liveJobReceipt} />
+        {!hasSideOutput && (
+          <div className="paper-output" aria-live="polite">
+            {job && !job.sideFeed && liveJobReceipt && (
+              <div
+                className={`paper-output__feed is-${job.phase}`}
+                onAnimationEnd={(event) => {
+                  if (event.animationName === 'paper-feed' || event.animationName === 'paper-fade-in') {
+                    setJob((prev) => (prev && prev.phase === 'feeding' ? { ...prev, phase: 'ready' } : prev));
+                  }
+                }}
+              >
+                <div ref={paperRef} className="paper-output__paper">
+                  <ReceiptPaper receipt={liveJobReceipt} />
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* 长小票/带图小票右侧子窗口出纸区：避免向屏幕底部溢出截断 */}
-      {job && job.sideFeed && liveJobReceipt && (
+      {/* 长小票旁侧完整预览子窗口：完整呈现整张小票，并与左侧主机底部对齐形成合页平衡 */}
+      {hasSideOutput && job && liveJobReceipt && (
         <section
           className={`paper-output--side side-panel--${settings.printerColor}`}
-          style={panelStyle}
+          style={{ ...panelStyle, '--side-max-h': `${sideMaxHeight}px` } as CSSProperties}
           aria-live="polite"
           aria-label={t.sideFeedReady}
+          onPointerDown={brandDrag.onPointerDown}
+          onPointerMove={brandDrag.onPointerMove}
+          onPointerUp={brandDrag.onPointerUp}
         >
           <header className="side-output__bar">
             <button
@@ -704,17 +721,38 @@ export function PrinterStage({
             <div
               className={`paper-output__feed paper-output__feed--side is-${job.phase}`}
               onAnimationEnd={(event) => {
-                if (event.animationName === 'side-paper-feed' || event.animationName === 'paper-fade-in') {
+                if (
+                  event.animationName === 'side-paper-feed' ||
+                  event.animationName === 'side-paper-feed-left' ||
+                  event.animationName === 'paper-fade-in'
+                ) {
                   setJob((prev) => (prev && prev.phase === 'feeding' ? { ...prev, phase: 'ready' } : prev));
                 }
               }}
             >
               <div ref={paperRef} className="paper-output__paper">
-                <ReceiptPaper receipt={liveJobReceipt} />
+                <ReceiptPaper
+                  receipt={liveJobReceipt}
+                  onImageClick={(src) => {
+                    playClickSound(sound);
+                    if (isDesktopWindow) void openImagePreviewWindow(src);
+                    else setPreviewLightboxSrc(src);
+                  }}
+                />
               </div>
             </div>
           </div>
         </section>
+      )}
+
+      {previewLightboxSrc && (
+        <ImageLightbox
+          src={previewLightboxSrc}
+          saveLabel={t.exportPng}
+          savedLabel={t.exportedPng}
+          closeLabel={t.close}
+          onClose={() => setPreviewLightboxSrc(null)}
+        />
       )}
 
       {settingsMounted && (

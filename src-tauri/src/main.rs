@@ -41,12 +41,12 @@ static PREFERRED_UPDATE_ROUTE: AtomicUsize = AtomicUsize::new(0);
 /// 当前在大图预览窗中展示的图片引用（local-img:// 或 data:image/...）
 static PREVIEW_IMAGE_SRC: Mutex<Option<String>> = Mutex::new(None);
 
-/// 海内外多线路签名更新源：每个清单内的安装包下载地址均指向同源域名，避免「查到版本却下不动」
+/// 海内外多线路签名更新源：优先命中实时性最高的节点，单源旧缓存或超时时自动顺延核验其余线路
 const UPDATE_ROUTES: &[&str] = &[
-    "https://fastly.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-fastly.json",
     "https://cdn.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cdn.json",
-    "https://gcore.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-gcore.json",
     "https://testingcf.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cf.json",
+    "https://fastly.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-fastly.json",
+    "https://gcore.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-gcore.json",
     "https://github.com/weidaozhong/receipt-note-lite/releases/latest/download/latest.json",
 ];
 
@@ -451,14 +451,15 @@ fn build_route_updater(
         .map_err(|e| e.to_string())
 }
 
-/// 通过海内外多线路签名更新源检查最新版本（单源失败自动无缝切换下一线路）
+/// 通过海内外多线路签名更新源检查最新版本：若某节点因旧缓存返回「无更新」，继续核验其余节点避免误报最新
 #[tauri::command]
 async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfoPayload>, String> {
     let mut last_err = String::from("no update routes configured");
+    let mut saw_up_to_date = false;
 
     for idx in ordered_update_route_indices() {
         let route_url = UPDATE_ROUTES[idx];
-        let updater = match build_route_updater(&app, route_url, 8) {
+        let updater = match build_route_updater(&app, route_url, 6) {
             Ok(u) => u,
             Err(err) => {
                 last_err = err;
@@ -467,12 +468,15 @@ async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfoPayload>, S
         };
 
         match updater.check().await {
-            Ok(maybe_update) => {
+            Ok(Some(item)) => {
                 PREFERRED_UPDATE_ROUTE.store(idx, Ordering::Relaxed);
-                return Ok(maybe_update.map(|item| UpdateInfoPayload {
+                return Ok(Some(UpdateInfoPayload {
                     version: item.version,
                     body: item.body,
                 }));
+            }
+            Ok(None) => {
+                saw_up_to_date = true;
             }
             Err(err) => {
                 last_err = err.to_string();
@@ -480,10 +484,14 @@ async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfoPayload>, S
         }
     }
 
-    Err(last_err)
+    if saw_up_to_date {
+        Ok(None)
+    } else {
+        Err(last_err)
+    }
 }
 
-/// 按可用线路下载并校验 Ed25519 签名，失败自动切换备用节点，成功后静默安装并重启
+/// 按可用线路下载并校验 Ed25519 签名，失败或遇旧缓存自动切换备用节点，成功后静默安装并重启
 #[tauri::command]
 async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
     let mut last_err = String::from("update download failed");
@@ -500,7 +508,7 @@ async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
 
         let update = match updater.check().await {
             Ok(Some(item)) => item,
-            Ok(None) => return Ok(()),
+            Ok(None) => continue,
             Err(err) => {
                 last_err = err.to_string();
                 continue;
