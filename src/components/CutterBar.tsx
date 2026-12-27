@@ -1,4 +1,4 @@
-import { useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 
 interface CutterBarProps {
   enabled: boolean;
@@ -8,24 +8,45 @@ interface CutterBarProps {
   onTear: () => void;
 }
 
-const TEAR_THRESHOLD = 0.58;
+const TEAR_THRESHOLD = 0.42;
 
 /**
- * 金属锯齿切刀：点击整条切刀，或把左侧拨片向右滑过 58% 即可撕下小票
+ * 金属锯齿切刀：点击整条切刀，或把左侧拨片向右轻滑过 42% 即可干脆撕下小票
+ * NOTE: 拖动过程中直接写 GPU transform（translate3d）且零 React 重渲染，保证 120Hz+ 屏幕完全跟手
  */
 export function CutterBar({ enabled, idleLabel, hint, tearLabel, onTear }: CutterBarProps) {
   const trackRef = useRef<HTMLDivElement | null>(null);
-  const dragRef = useRef<{ startX: number; max: number; moved: boolean } | null>(null);
-  const [offset, setOffset] = useState(0);
+  const gripRef = useRef<HTMLSpanElement | null>(null);
+  const fillRef = useRef<HTMLSpanElement | null>(null);
+  const dragRef = useRef<{ startX: number; max: number; offset: number; moved: boolean } | null>(null);
   const [dragging, setDragging] = useState(false);
+
+  const applyOffset = (px: number, max: number) => {
+    if (gripRef.current) {
+      gripRef.current.style.transform = `translate3d(${px}px, 0, 0)`;
+    }
+    if (fillRef.current) {
+      const ratio = max > 0 ? Math.min(1, Math.max(0, px / max)) : 0;
+      fillRef.current.style.transform = `scaleX(${ratio})`;
+    }
+  };
+
+  useEffect(() => {
+    if (!enabled) {
+      dragRef.current = null;
+      setDragging(false);
+      applyOffset(0, 1);
+    }
+  }, [enabled]);
 
   const handleGripDown = (event: ReactPointerEvent<HTMLSpanElement>) => {
     if (!enabled || !trackRef.current) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
-    const max = trackRef.current.clientWidth - 46;
-    dragRef.current = { startX: event.clientX, max, moved: false };
+    const max = Math.max(40, trackRef.current.clientWidth - 44);
+    dragRef.current = { startX: event.clientX, max, offset: 0, moved: false };
     setDragging(true);
+    applyOffset(0, max);
   };
 
   const handleGripMove = (event: ReactPointerEvent<HTMLSpanElement>) => {
@@ -33,16 +54,17 @@ export function CutterBar({ enabled, idleLabel, hint, tearLabel, onTear }: Cutte
     if (!drag) return;
     const delta = Math.min(drag.max, Math.max(0, event.clientX - drag.startX));
     if (delta > 3) drag.moved = true;
-    setOffset(delta);
+    drag.offset = delta;
+    applyOffset(delta, drag.max);
   };
 
   const handleGripUp = () => {
     const drag = dragRef.current;
     dragRef.current = null;
     setDragging(false);
+    applyOffset(0, 1);
     if (!drag) return;
-    const passed = !drag.moved || offset / drag.max >= TEAR_THRESHOLD;
-    setOffset(0);
+    const passed = !drag.moved || drag.offset / drag.max >= TEAR_THRESHOLD;
     if (passed) onTear();
   };
 
@@ -63,9 +85,10 @@ export function CutterBar({ enabled, idleLabel, hint, tearLabel, onTear }: Cutte
         }
       }}
     >
+      <span ref={fillRef} className="cutter__fill" aria-hidden="true" />
       <span
+        ref={gripRef}
         className="cutter__grip"
-        style={{ transform: `translateX(${offset}px)` }}
         onPointerDown={handleGripDown}
         onPointerMove={handleGripMove}
         onPointerUp={handleGripUp}

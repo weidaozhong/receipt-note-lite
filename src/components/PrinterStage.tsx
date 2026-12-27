@@ -4,6 +4,7 @@ import type { ListFormatId, PersistedState, ReceiptItem, ShortcutMap } from '../
 import type { I18nStrings } from '../constants/i18n';
 import { PRINTER_THEMES } from '../constants/themes';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
+import { useAppUpdater } from '../hooks/use-app-updater';
 import { useDragIntent } from '../hooks/use-drag-intent';
 import {
   playArchiveSound,
@@ -53,6 +54,23 @@ function createReceiptId(): string {
 }
 
 const EXISTING_BULLET_RE = /^\s*(?:[-*•—]|\d+\.)\s+/;
+const DRAFT_STORAGE_KEY = 'receipt-note-lite-draft-v1';
+const VALID_FORMATS = new Set<ListFormatId>(['plain', 'checklist', 'bullet', 'dash', 'numbered']);
+
+function loadSavedDraft(): { title: string; content: string; format: ListFormatId } {
+  try {
+    const raw = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (!raw) return { title: '', content: '', format: 'checklist' };
+    const parsed = JSON.parse(raw) as Partial<{ title: string; content: string; format: ListFormatId }>;
+    return {
+      title: typeof parsed.title === 'string' ? parsed.title.slice(0, 60) : '',
+      content: typeof parsed.content === 'string' ? parsed.content.slice(0, 2000) : '',
+      format: parsed.format && VALID_FORMATS.has(parsed.format) ? parsed.format : 'checklist',
+    };
+  } catch {
+    return { title: '', content: '', format: 'checklist' };
+  }
+}
 
 function normalizeContent(content: string, format: ListFormatId): string {
   const trimmed = content.replace(/\s+$/, '');
@@ -96,9 +114,10 @@ export function PrinterStage({
 }: PrinterStageProps) {
   const { settings } = state;
   const [activeTab, setActiveTab] = useState<PrinterTab>('new');
-  const [title, setTitle] = useState('');
-  const [content, setContent] = useState('');
-  const [format, setFormat] = useState<ListFormatId>('checklist');
+  const [initialDraft] = useState(loadSavedDraft);
+  const [title, setTitle] = useState(initialDraft.title);
+  const [content, setContent] = useState(initialDraft.content);
+  const [format, setFormat] = useState<ListFormatId>(initialDraft.format);
   const [job, setJob] = useState<PrintJob | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
@@ -115,6 +134,23 @@ export function PrinterStage({
 
   const sound = settings.soundEnabled;
   const theme = PRINTER_THEMES[settings.printerColor] ?? PRINTER_THEMES.cream;
+  const updater = useAppUpdater();
+
+  // 自动暂存未打印草稿，避免意外重启或直接退出后半截内容丢失
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      try {
+        if (!title && !content) {
+          window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+        } else {
+          window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify({ title, content, format }));
+        }
+      } catch {
+        // 存储受限时静默忽略
+      }
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [title, content, format]);
 
   // 应用启动或开启音效时预加载 CC0 素材，确保首次点击即零延迟
   useEffect(() => {
@@ -134,24 +170,17 @@ export function PrinterStage({
     window.clearTimeout(panelUnmountTimerRef.current);
     if (settingsOpen) {
       setSettingsMounted(true);
-      let raf2 = 0;
-      const raf1 = requestAnimationFrame(() => {
-        raf2 = requestAnimationFrame(() => setSettingsVisible(true));
-      });
-      return () => {
-        cancelAnimationFrame(raf1);
-        cancelAnimationFrame(raf2);
-      };
+      // 单帧后切到可见态，避免嵌套 rAF 在后台/节流帧下延迟触发
+      const timer = window.setTimeout(() => setSettingsVisible(true), 16);
+      return () => window.clearTimeout(timer);
     }
     setSettingsVisible(false);
-    if (settingsMounted) {
-      // 正常由 onTransitionEnd 在 130ms 立即卸载；宽裕兜底仅防过渡未触发，绝不掐断慢放动画
-      panelUnmountTimerRef.current = window.setTimeout(() => {
-        setSettingsMounted(false);
-      }, 1600);
-    }
+    // 正常由 onTransitionEnd 在 130ms 立即卸载；宽裕兜底仅防过渡未触发，绝不掐断慢放动画
+    panelUnmountTimerRef.current = window.setTimeout(() => {
+      setSettingsMounted(false);
+    }, 1600);
     return undefined;
-  }, [settingsMounted, settingsOpen]);
+  }, [settingsOpen]);
 
   const activeReceipts = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
   const archivedReceipts = useMemo(() => state.receipts.filter((item) => item.archived), [state.receipts]);
@@ -325,10 +354,14 @@ export function PrinterStage({
         if (settingsOpen) {
           event.preventDefault();
           closeSettings(true);
-        } else if (isDesktopWindow) {
+        } else {
           event.preventDefault();
           playPanelSound(sound, false);
-          void hideCurrentWindow();
+          if (isDesktopWindow) {
+            void hideCurrentWindow();
+          } else {
+            onCloseWindow();
+          }
         }
         return;
       }
@@ -363,6 +396,21 @@ export function PrinterStage({
     sound,
     tearCurrent,
   ]);
+
+  const handleSafeExitApp = useCallback(async () => {
+    // 退出前如果切刀口挂着尚未撕下的小票，自动落盘保全，杜绝内容丢失
+    if (jobRef.current?.phase === 'ready') {
+      await tearCurrent();
+    }
+    onExitApp();
+  }, [onExitApp, tearCurrent]);
+
+  const handleSafeCloseWindow = useCallback(async () => {
+    if (settings.closeAction === 'exit' && jobRef.current?.phase === 'ready') {
+      await tearCurrent();
+    }
+    onCloseWindow();
+  }, [onCloseWindow, settings.closeAction, tearCurrent]);
 
   const handleShortcutsChange = useCallback(
     async (next: ShortcutMap) => {
@@ -422,6 +470,7 @@ export function PrinterStage({
           activeReceipts={activeReceipts}
           archivedReceipts={archivedReceipts}
           settingsOpen={settingsOpen}
+          hasUpdate={updater.hasUpdate}
           showWindowControls={isDesktopWindow}
           textareaRef={textareaRef}
           onTabChange={(nextTab) => {
@@ -486,7 +535,7 @@ export function PrinterStage({
           }}
           onCloseWindow={() => {
             playPanelSound(sound, false);
-            onCloseWindow();
+            void handleSafeCloseWindow();
           }}
           onFocusReceipt={(id) => {
             playClickSound(sound);
@@ -590,6 +639,7 @@ export function PrinterStage({
           <SettingsPanel
             t={t}
             settings={settings}
+            updater={updater}
             shortcutError={shortcutError}
             isDesktopWindow={isDesktopWindow}
             onChange={(patch) => {
@@ -625,7 +675,7 @@ export function PrinterStage({
             }}
             onShortcutsChange={(next) => void handleShortcutsChange(next)}
             onRestoreGlobalShortcuts={handleRestoreGlobalShortcuts}
-            onExitApp={onExitApp}
+            onExitApp={() => void handleSafeExitApp()}
           />
         </aside>
       )}

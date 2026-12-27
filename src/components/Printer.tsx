@@ -1,9 +1,9 @@
 import { useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
+  AlertTriangle,
   Archive,
   ArchiveRestore,
   CornerUpLeft,
-  Eye,
   Layers,
   Minus,
   Pin,
@@ -50,6 +50,7 @@ interface PrinterProps {
   activeReceipts: ReceiptItem[];
   archivedReceipts: ReceiptItem[];
   settingsOpen: boolean;
+  hasUpdate: boolean;
   showWindowControls: boolean;
   textareaRef: RefObject<HTMLTextAreaElement | null>;
   onTabChange: (tab: PrinterTab) => void;
@@ -115,9 +116,98 @@ export function Printer(props: PrinterProps) {
   const canPrint = content.trim().length > 0 && phase !== 'feeding' && phase !== 'handoff';
   const hasDraft = title.length > 0 || content.length > 0;
   const gutterRef = useRef<HTMLDivElement | null>(null);
-  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
-  const [confirmClearArchive, setConfirmClearArchive] = useState(false);
+  const printerRef = useRef<HTMLElement | null>(null);
+  const bayRef = useRef<HTMLDivElement | null>(null);
+  const editorRowRef = useRef<HTMLDivElement | null>(null);
+  const resizeDragRef = useRef<{
+    axis: 'x' | 'y' | 'xy';
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+    currentW: number;
+    currentH: number;
+  } | null>(null);
+  const [customPrinterWidth, setCustomPrinterWidth] = useState<number | null>(null);
+  const [customEditorHeight, setCustomEditorHeight] = useState<number | null>(null);
+  const [resizingAxis, setResizingAxis] = useState<'x' | 'y' | 'xy' | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<
+    { kind: 'single'; id: string; label: string } | { kind: 'clear-archived' } | null
+  >(null);
   const [openQuery, setOpenQuery] = useState('');
+
+  const applyLiveSize = (width: number | null, height: number | null) => {
+    const column = printerRef.current?.parentElement;
+    if (column) {
+      if (width !== null) column.style.setProperty('--printer-w', `${width}px`);
+      else column.style.removeProperty('--printer-w');
+    }
+    if (bayRef.current) {
+      if (height !== null) bayRef.current.style.setProperty('--well-editor-h', `${height}px`);
+      else bayRef.current.style.removeProperty('--well-editor-h');
+    }
+    if (printerRef.current) {
+      if (height !== null) printerRef.current.style.setProperty('--open-pane-h', `${Math.max(226, height + 138)}px`);
+      else printerRef.current.style.removeProperty('--open-pane-h');
+    }
+  };
+
+  const resetCustomSize = () => {
+    setCustomPrinterWidth(null);
+    setCustomEditorHeight(null);
+    applyLiveSize(null, null);
+  };
+
+  const startResize = (axis: 'x' | 'y' | 'xy') => (event: ReactPointerEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    const currentW = customPrinterWidth ?? Math.round(printerRef.current?.getBoundingClientRect().width ?? 336);
+    const currentH = customEditorHeight ?? Math.round(editorRowRef.current?.getBoundingClientRect().height ?? 86);
+    resizeDragRef.current = {
+      axis,
+      startX: event.clientX,
+      startY: event.clientY,
+      startW: currentW,
+      startH: currentH,
+      currentW,
+      currentH,
+    };
+    setResizingAxis(axis);
+  };
+
+  const handleResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeDragRef.current;
+    if (!drag) return;
+    const availW = window.screen?.availWidth || window.innerWidth;
+    const availH = window.screen?.availHeight || window.innerHeight;
+    const maxW = Math.min(580, Math.max(420, availW - 120));
+    const maxH = Math.min(460, Math.max(240, availH - 260));
+
+    if (drag.axis === 'x' || drag.axis === 'xy') {
+      drag.currentW = Math.round(Math.min(maxW, Math.max(336, drag.startW + (event.clientX - drag.startX))));
+    }
+    if (drag.axis === 'y' || drag.axis === 'xy') {
+      drag.currentH = Math.round(Math.min(maxH, Math.max(84, drag.startH + (event.clientY - drag.startY))));
+    }
+    applyLiveSize(
+      drag.axis === 'y' ? customPrinterWidth : drag.currentW,
+      drag.axis === 'x' ? customEditorHeight : drag.currentH,
+    );
+  };
+
+  const handleResizeUp = () => {
+    const drag = resizeDragRef.current;
+    resizeDragRef.current = null;
+    setResizingAxis(null);
+    if (!drag) return;
+
+    const nextW = drag.axis === 'y' ? customPrinterWidth : drag.currentW <= 346 ? null : drag.currentW;
+    const nextH = drag.axis === 'x' ? customEditorHeight : drag.currentH <= 94 ? null : drag.currentH;
+    setCustomPrinterWidth(nextW);
+    setCustomEditorHeight(nextH);
+    applyLiveSize(nextW, nextH);
+  };
 
   const wellSerial = phase === 'idle' ? nextSerial : nextSerial + 1;
   const previewBars = useMemo(() => generateBarcodeBars(wellSerial, 37), [wellSerial]);
@@ -194,7 +284,12 @@ export function Printer(props: PrinterProps) {
   const showOpenSearch = totalCount >= 4 || normalizedQuery.length > 0;
 
   return (
-    <section className={`printer printer--${settings.printerColor}`} style={shellStyle} aria-label={t.appName}>
+    <section
+      ref={printerRef}
+      className={`printer printer--${settings.printerColor} ${resizingAxis ? 'is-resizing' : ''}`}
+      style={shellStyle}
+      aria-label={t.appName}
+    >
       <header
         className="printer__top"
         onPointerDown={props.onBrandPointerDown}
@@ -234,6 +329,7 @@ export function Printer(props: PrinterProps) {
             aria-pressed={settingsOpen}
           >
             <SlidersHorizontal size={14} strokeWidth={1.9} />
+            {props.hasUpdate && <span className="tool-btn__dot" aria-hidden="true" />}
           </button>
           <button
             type="button"
@@ -267,35 +363,35 @@ export function Printer(props: PrinterProps) {
             {settings.printerPinned ? <Pin size={14} strokeWidth={1.9} /> : <PinOff size={14} strokeWidth={1.9} />}
           </button>
 
-          {props.showWindowControls && (
-            <>
-              <span className="printer__tool-sep" aria-hidden="true" />
-              <button
-                type="button"
-                className="tool-btn"
-                onClick={props.onMinimize}
-                title={t.minimizeToTaskbar}
-                aria-label={t.minimizeToTaskbar}
-              >
-                <Minus size={14} strokeWidth={2.2} />
-              </button>
-              <button
-                type="button"
-                className="tool-btn tool-btn--close"
-                onClick={props.onCloseWindow}
-                title={closeTooltip}
-                aria-label={closeTooltip}
-              >
-                <X size={14} strokeWidth={2.2} />
-              </button>
-            </>
-          )}
+          <span className="printer__tool-sep" aria-hidden="true" />
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={props.onMinimize}
+            title={t.minimizeToTaskbar}
+            aria-label={t.minimizeToTaskbar}
+          >
+            <Minus size={14} strokeWidth={2.2} />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--close"
+            onClick={props.onCloseWindow}
+            title={closeTooltip}
+            aria-label={closeTooltip}
+          >
+            <X size={14} strokeWidth={2.2} />
+          </button>
         </div>
       </header>
 
       {activeTab === 'new' ? (
         <>
-          <div className="printer__bay">
+          <div
+            ref={bayRef}
+            className={`printer__bay ${customEditorHeight !== null || resizingAxis === 'y' || resizingAxis === 'xy' ? 'is-resized' : ''}`}
+            style={customEditorHeight !== null ? ({ '--well-editor-h': `${customEditorHeight}px` } as CSSProperties) : undefined}
+          >
             <div className={`printer__well ${hasSticker ? 'has-sticker' : ''}`}>
               <ReceiptAccent accent={settings.accent} compact />
 
@@ -325,7 +421,7 @@ export function Printer(props: PrinterProps) {
                 }}
               />
 
-              <div className={`printer__editor-row ${format !== 'plain' ? 'has-gutter' : ''}`}>
+              <div ref={editorRowRef} className={`printer__editor-row ${format !== 'plain' ? 'has-gutter' : ''}`}>
                 {format !== 'plain' && (
                   <div ref={gutterRef} className={`printer__gutter ${isGhostLines ? 'is-ghost' : ''}`} aria-hidden="true">
                     {lines.map((line, index) => {
@@ -386,6 +482,21 @@ export function Printer(props: PrinterProps) {
                 </div>
               )}
             </div>
+          </div>
+
+          <div
+            className={`printer__resizer ${resizingAxis === 'y' ? 'is-dragging' : ''} ${customEditorHeight !== null ? 'is-expanded' : ''}`}
+            role="separator"
+            aria-orientation="horizontal"
+            aria-label={t.resizeEditorHint}
+            title={t.resizeEditorHint}
+            onPointerDown={startResize('y')}
+            onPointerMove={handleResizeMove}
+            onPointerUp={handleResizeUp}
+            onPointerCancel={handleResizeUp}
+            onDoubleClick={resetCustomSize}
+          >
+            <span className="printer__resizer-bar" aria-hidden="true" />
           </div>
 
           <div className="printer__formats">
@@ -503,15 +614,6 @@ export function Printer(props: PrinterProps) {
                             <button
                               type="button"
                               className="icon-btn"
-                              onClick={() => props.onFocusReceipt(item.id)}
-                              title={t.focusNote}
-                              aria-label={t.focusNote}
-                            >
-                              <Eye size={13} strokeWidth={1.9} />
-                            </button>
-                            <button
-                              type="button"
-                              className="icon-btn"
                               onClick={() => props.onLoadReceipt(item)}
                               title={t.loadToPrinter}
                               aria-label={t.loadToPrinter}
@@ -526,6 +628,21 @@ export function Printer(props: PrinterProps) {
                               aria-label={t.archiveNote}
                             >
                               <Archive size={13} strokeWidth={1.9} />
+                            </button>
+                            <button
+                              type="button"
+                              className={`icon-btn icon-btn--danger ${pendingDelete?.kind === 'single' && pendingDelete.id === item.id ? 'is-confirming' : ''}`}
+                              onClick={() =>
+                                setPendingDelete({
+                                  kind: 'single',
+                                  id: item.id,
+                                  label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
+                                })
+                              }
+                              title={t.deleteNote}
+                              aria-label={t.deleteNote}
+                            >
+                              <Trash2 size={13} strokeWidth={1.9} />
                             </button>
                           </div>
                         </li>
@@ -544,18 +661,10 @@ export function Printer(props: PrinterProps) {
                     {!normalizedQuery && sortedArchived.length > 1 && (
                       <button
                         type="button"
-                        className={`archive-clear-btn ${confirmClearArchive ? 'is-confirming' : ''}`}
-                        onClick={() => {
-                          if (confirmClearArchive) {
-                            props.onClearArchived();
-                            setConfirmClearArchive(false);
-                          } else {
-                            setConfirmClearArchive(true);
-                          }
-                        }}
-                        onBlur={() => confirmClearArchive && setConfirmClearArchive(false)}
+                        className={`archive-clear-btn ${pendingDelete?.kind === 'clear-archived' ? 'is-confirming' : ''}`}
+                        onClick={() => setPendingDelete({ kind: 'clear-archived' })}
                       >
-                        {confirmClearArchive ? `${t.clearArchive}?` : t.clearArchive}
+                        {t.clearArchive}
                       </button>
                     )}
                   </div>
@@ -563,7 +672,7 @@ export function Printer(props: PrinterProps) {
                     {filteredArchived.map((item) => {
                       const firstLine = parseReceiptLines(item.content).find((l) => l.text.trim())?.text ?? '';
                       const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
-                      const confirming = confirmDeleteId === item.id;
+                      const confirming = pendingDelete?.kind === 'single' && pendingDelete.id === item.id;
                       return (
                         <li key={item.id} className="open-item">
                           <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
@@ -586,15 +695,13 @@ export function Printer(props: PrinterProps) {
                             <button
                               type="button"
                               className={`icon-btn icon-btn--danger ${confirming ? 'is-confirming' : ''}`}
-                              onClick={() => {
-                                if (confirming) {
-                                  props.onDeleteReceipt(item.id);
-                                  setConfirmDeleteId(null);
-                                } else {
-                                  setConfirmDeleteId(item.id);
-                                }
-                              }}
-                              onBlur={() => confirming && setConfirmDeleteId(null)}
+                              onClick={() =>
+                                setPendingDelete({
+                                  kind: 'single',
+                                  id: item.id,
+                                  label: item.title.trim() || firstLine || formatSerialNumber(item.serialNumber),
+                                })
+                              }
                               title={t.deleteForever}
                               aria-label={t.deleteForever}
                             >
@@ -607,6 +714,37 @@ export function Printer(props: PrinterProps) {
                   </ul>
                 </div>
               )}
+                </div>
+              )}
+              {pendingDelete && (
+                <div className="open-confirm" role="alertdialog" aria-label={t.deleteConfirmTitle}>
+                  <div className="open-confirm__msg">
+                    <AlertTriangle size={13} strokeWidth={2.2} className="open-confirm__icon" aria-hidden="true" />
+                    <span>
+                      {pendingDelete.kind === 'clear-archived'
+                        ? t.clearArchiveConfirmTitle
+                        : `${t.deleteConfirmAction}「${pendingDelete.label}」？`}
+                    </span>
+                  </div>
+                  <div className="open-confirm__actions">
+                    <button type="button" className="mini-btn" onClick={() => setPendingDelete(null)}>
+                      {t.cancel}
+                    </button>
+                    <button
+                      type="button"
+                      className="mini-btn mini-btn--danger"
+                      onClick={() => {
+                        if (pendingDelete.kind === 'clear-archived') {
+                          props.onClearArchived();
+                        } else {
+                          props.onDeleteReceipt(pendingDelete.id);
+                        }
+                        setPendingDelete(null);
+                      }}
+                    >
+                      {t.deleteConfirmAction}
+                    </button>
+                  </div>
                 </div>
               )}
             </>
@@ -630,6 +768,28 @@ export function Printer(props: PrinterProps) {
           onTear={props.onTear}
         />
       </div>
+
+      {/* 打印机机身右侧与右下角隐形拖拽边缘：临时加宽/拉高机身，双击复位 */}
+      <div
+        className={`printer__edge-resize printer__edge-resize--right ${resizingAxis === 'x' ? 'is-dragging' : ''}`}
+        title={t.resizeEditorHint}
+        aria-hidden="true"
+        onPointerDown={startResize('x')}
+        onPointerMove={handleResizeMove}
+        onPointerUp={handleResizeUp}
+        onPointerCancel={handleResizeUp}
+        onDoubleClick={resetCustomSize}
+      />
+      <div
+        className={`printer__edge-resize printer__edge-resize--corner ${resizingAxis === 'xy' ? 'is-dragging' : ''}`}
+        title={t.resizeEditorHint}
+        aria-hidden="true"
+        onPointerDown={startResize('xy')}
+        onPointerMove={handleResizeMove}
+        onPointerUp={handleResizeUp}
+        onPointerCancel={handleResizeUp}
+        onDoubleClick={resetCustomSize}
+      />
     </section>
   );
 }

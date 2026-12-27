@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  AlertTriangle,
   Archive,
   Check,
   Copy,
@@ -44,6 +45,7 @@ interface ReceiptCardProps {
   onArchive: () => void;
   onDelete: () => void;
   onSave: (patch: Pick<ReceiptItem, 'title' | 'content' | 'format' | 'paperColor' | 'accent'>) => void;
+  onContextMenuOpenChange?: (open: boolean) => void;
 }
 
 const PAPER_ORDER: PaperColorId[] = ['thermal', 'vintage', 'blush', 'mint', 'kraft'];
@@ -64,6 +66,7 @@ export function ReceiptCard({
   onArchive,
   onDelete,
   onSave,
+  onContextMenuOpenChange,
 }: ReceiptCardProps) {
   const [draft, setDraft] = useState<{
     title: string;
@@ -75,7 +78,7 @@ export function ReceiptCard({
   const [copied, setCopied] = useState(false);
   const [exported, setExported] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const copyTimerRef = useRef<number>(0);
   const exportTimerRef = useRef<number>(0);
   const editing = draft !== null;
@@ -89,10 +92,13 @@ export function ReceiptCard({
   );
 
   useEffect(() => {
+    onContextMenuOpenChange?.(contextMenu !== null);
+  }, [contextMenu, onContextMenuOpenChange]);
+
+  useEffect(() => {
     if (!contextMenu) return;
     const close = () => {
       setContextMenu(null);
-      setConfirmDelete(false);
     };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === 'Escape') close();
@@ -107,10 +113,28 @@ export function ReceiptCard({
     };
   }, [contextMenu]);
 
+  useEffect(() => {
+    if (!deleteDialogOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        playClickSound(soundEnabled);
+        setDeleteDialogOpen(false);
+      } else if (event.key === 'Enter') {
+        event.preventDefault();
+        setDeleteDialogOpen(false);
+        playArchiveSound(soundEnabled);
+        onDelete();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [deleteDialogOpen, onDelete, soundEnabled]);
+
   const startEdit = () => {
     playClickSound(soundEnabled);
     setContextMenu(null);
-    setConfirmDelete(false);
+    setDeleteDialogOpen(false);
     setDraft({
       title: receipt.title,
       content: receipt.content,
@@ -175,21 +199,25 @@ export function ReceiptCard({
     }
   };
 
-  const handleExportPng = () => {
+  const handleExportPng = async () => {
     setContextMenu(null);
-    playClickSound(soundEnabled);
-    exportReceiptAsPng(receipt);
-    setExported(true);
-    window.clearTimeout(exportTimerRef.current);
-    exportTimerRef.current = window.setTimeout(() => setExported(false), 1400);
+    try {
+      const saved = await exportReceiptAsPng(receipt);
+      if (!saved) return;
+      playClickSound(soundEnabled);
+      setExported(true);
+      window.clearTimeout(exportTimerRef.current);
+      exportTimerRef.current = window.setTimeout(() => setExported(false), 1400);
+    } catch {
+      // 保存失败或被系统拦截时静默保持未导出状态，不误报绿勾
+    }
   };
 
   const handleContextMenu = (event: ReactMouseEvent<HTMLDivElement>) => {
-    if (editing) return;
+    if (editing || deleteDialogOpen) return;
     event.preventDefault();
     event.stopPropagation();
     playClickSound(soundEnabled);
-    setConfirmDelete(false);
     const menuW = 166;
     const menuH = 264;
     const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, event.clientX));
@@ -197,7 +225,13 @@ export function ReceiptCard({
     setContextMenu({ x, y });
   };
 
-  const toolbar = !editing && (
+  const openDeleteDialog = () => {
+    setContextMenu(null);
+    playClickSound(soundEnabled);
+    setDeleteDialogOpen(true);
+  };
+
+  const toolbar = !editing && !deleteDialogOpen && (
     <div className="receipt-toolbar" data-no-drag="">
       <button
         type="button"
@@ -211,7 +245,7 @@ export function ReceiptCard({
       <button
         type="button"
         className={`receipt-toolbar__btn ${exported ? 'is-copied' : ''}`}
-        onClick={handleExportPng}
+        onClick={() => void handleExportPng()}
         title={exported ? t.exportedPng : t.exportPng}
         aria-label={exported ? t.exportedPng : t.exportPng}
       >
@@ -232,6 +266,55 @@ export function ReceiptCard({
       <button type="button" className="receipt-toolbar__btn" onClick={handleArchiveWithSound} title={t.archiveNote} aria-label={t.archiveNote}>
         <Archive size={13} strokeWidth={2} />
       </button>
+      <button
+        type="button"
+        className="receipt-toolbar__btn receipt-toolbar__btn--danger"
+        onClick={openDeleteDialog}
+        title={t.deleteNote}
+        aria-label={t.deleteNote}
+      >
+        <Trash2 size={13} strokeWidth={2} />
+      </button>
+    </div>
+  );
+
+  const deleteConfirmOverlay = deleteDialogOpen && (
+    <div
+      className="receipt-confirm"
+      role="alertdialog"
+      aria-modal="true"
+      aria-label={t.deleteConfirmTitle}
+      data-no-drag=""
+      onPointerDown={(event) => event.stopPropagation()}
+    >
+      <div className="receipt-confirm__card">
+        <div className="receipt-confirm__head">
+          <AlertTriangle size={15} strokeWidth={2.1} className="receipt-confirm__icon" aria-hidden="true" />
+          <span className="receipt-confirm__title">{t.deleteConfirmTitle}</span>
+        </div>
+        <div className="receipt-confirm__actions">
+          <button
+            type="button"
+            className="mini-btn"
+            onClick={() => {
+              playClickSound(soundEnabled);
+              setDeleteDialogOpen(false);
+            }}
+          >
+            {t.cancel}
+          </button>
+          <button
+            type="button"
+            className="mini-btn mini-btn--danger"
+            onClick={() => {
+              setDeleteDialogOpen(false);
+              handleDeleteWithSound();
+            }}
+          >
+            {t.deleteConfirmAction}
+          </button>
+        </div>
+      </div>
     </div>
   );
 
@@ -250,7 +333,7 @@ export function ReceiptCard({
         className="receipt-editor__content"
         value={draft.content}
         maxLength={2000}
-        rows={Math.min(10, Math.max(4, draft.content.split('\n').length + 1))}
+        rows={Math.min(20, Math.max(4, draft.content.split('\n').length + 1))}
         autoFocus
         onChange={(event) => setDraft({ ...draft, content: event.target.value })}
         onKeyDown={(event) => {
@@ -366,6 +449,7 @@ export function ReceiptCard({
             <>
               {toolbar}
               {pinBadge}
+              {deleteConfirmOverlay}
             </>
           }
         />
@@ -399,7 +483,7 @@ export function ReceiptCard({
               <Copy size={13} strokeWidth={2} />
               <span>{t.copyNote}</span>
             </button>
-            <button type="button" role="menuitem" className="context-menu__item" onClick={handleExportPng}>
+            <button type="button" role="menuitem" className="context-menu__item" onClick={() => void handleExportPng()}>
               <Download size={13} strokeWidth={2} />
               <span>{t.exportPng}</span>
             </button>
@@ -443,20 +527,11 @@ export function ReceiptCard({
             <button
               type="button"
               role="menuitem"
-              className={`context-menu__item context-menu__item--danger ${confirmDelete ? 'is-confirming' : ''}`}
-              onClick={() => {
-                if (confirmDelete) {
-                  setContextMenu(null);
-                  setConfirmDelete(false);
-                  handleDeleteWithSound();
-                } else {
-                  playClickSound(soundEnabled);
-                  setConfirmDelete(true);
-                }
-              }}
+              className="context-menu__item context-menu__item--danger"
+              onClick={openDeleteDialog}
             >
               <Trash2 size={13} strokeWidth={2} />
-              <span>{confirmDelete ? t.confirmDelete : t.deleteNote}</span>
+              <span>{t.deleteNote}</span>
             </button>
           </div>,
           document.body,

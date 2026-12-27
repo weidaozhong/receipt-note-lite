@@ -472,3 +472,114 @@ export async function syncGlobalShortcuts(
     return { ok: false, error: typeof err === 'string' ? err : String(err) };
   }
 }
+
+export interface UpdateInfo {
+  version: string;
+  body?: string | null;
+}
+
+export interface UpdateProgress {
+  phase: 'downloading' | 'installing';
+  downloaded: number;
+  total?: number | null;
+  percent?: number | null;
+}
+
+const UPDATE_PROGRESS_EVENT = 'update-progress';
+
+/**
+ * 读取当前运行程序的真实语义化版本号
+ */
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return __APP_VERSION__;
+  try {
+    return await invoke<string>('get_app_version');
+  } catch {
+    return __APP_VERSION__;
+  }
+}
+
+/**
+ * 检查 GitHub Releases 签名更新源是否有新版本
+ */
+export async function checkForAppUpdate(): Promise<UpdateInfo | null> {
+  if (!isTauriRuntime()) {
+    await new Promise((resolve) => window.setTimeout(resolve, 480));
+    const demo = new URLSearchParams(window.location.search).get('demoUpdate');
+    if (demo === 'available' || demo === 'downloading') {
+      return { version: '1.5.0', body: '新增一键签名更新体验与细节优化' };
+    }
+    if (demo === 'error') {
+      throw new Error('network error');
+    }
+    return null;
+  }
+  return invoke<UpdateInfo | null>('check_for_update');
+}
+
+/**
+ * 触发下载并校验签名后自动静默安装重启
+ */
+export async function downloadAndInstallAppUpdate(): Promise<void> {
+  if (!isTauriRuntime()) {
+    // 浏览器预览模式仅模拟下载进度用于视觉验收
+    for (const pct of [18, 42, 68, 91, 100]) {
+      window.dispatchEvent(
+        new CustomEvent<UpdateProgress>(UPDATE_PROGRESS_EVENT, {
+          detail: { phase: pct < 100 ? 'downloading' : 'installing', downloaded: pct * 15000, total: 1500000, percent: pct },
+        }),
+      );
+      await new Promise((resolve) => window.setTimeout(resolve, 260));
+    }
+    return;
+  }
+  await invoke('download_and_install_update');
+}
+
+/**
+ * 弹出原生 Windows「另存为」系统对话框并保存 PNG 字节；返回 false 表示用户取消
+ */
+export async function savePngWithNativeDialog(defaultName: string, bytes: Uint8Array): Promise<boolean> {
+  if (!isTauriRuntime()) return false;
+  return invoke<boolean>('save_png_with_dialog', {
+    defaultName,
+    bytes: Array.from(bytes),
+  });
+}
+
+/**
+ * 在系统默认浏览器中打开 GitHub Releases 最新版本页面
+ */
+export async function openReleasesPage(): Promise<void> {
+  const url = 'https://github.com/weidaozhong/receipt-note-lite/releases/latest';
+  if (!isTauriRuntime()) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+    return;
+  }
+  try {
+    await invoke('open_releases_page');
+  } catch {
+    // 忽略
+  }
+}
+
+/**
+ * 订阅更新包下载与安装进度事件
+ */
+export async function subscribeUpdateProgress(handler: (progress: UpdateProgress) => void): Promise<() => void> {
+  if (!isTauriRuntime()) {
+    const onCustom = (event: Event) => {
+      const detail = (event as CustomEvent<UpdateProgress>).detail;
+      if (detail) handler(detail);
+    };
+    window.addEventListener(UPDATE_PROGRESS_EVENT, onCustom);
+    return () => window.removeEventListener(UPDATE_PROGRESS_EVENT, onCustom);
+  }
+  try {
+    return await listen<UpdateProgress>(UPDATE_PROGRESS_EVENT, (event) => {
+      if (event.payload) handler(event.payload);
+    });
+  } catch {
+    return () => {};
+  }
+}

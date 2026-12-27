@@ -3,25 +3,45 @@
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
+use serde::Serialize;
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
     AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
+use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tauri_plugin_updater::UpdaterExt;
+use url::Url;
 
 const STATE_FILE_NAME: &str = "receipt-state.json";
 const RECEIPT_WINDOW_PREFIX: &str = "receipt-";
 const MAIN_WINDOW_LABEL: &str = "main";
 const DEFAULT_TOGGLE_PRINTER: &str = "Ctrl+Space";
 const DEFAULT_TOGGLE_ALL_NOTES: &str = "Ctrl+Left";
+const RELEASES_PAGE_URL: &str = "https://github.com/weidaozhong/receipt-note-lite/releases/latest";
 /// 单份状态文件上限，防止异常数据把磁盘写满
 const MAX_STATE_BYTES: usize = 8 * 1024 * 1024;
+/// 单张导出 PNG 文件大小上限
+const MAX_EXPORT_PNG_BYTES: usize = 16 * 1024 * 1024;
 
 static ALL_NOTES_HIDDEN: AtomicBool = AtomicBool::new(false);
+/// 记录最近一次成功的更新源索引，下载安装包时优先命中同一畅通线路
+static PREFERRED_UPDATE_ROUTE: AtomicUsize = AtomicUsize::new(0);
+
+/// 海内外多线路签名更新源：每个清单内的安装包下载地址均指向同源域名，避免「查到版本却下不动」
+const UPDATE_ROUTES: &[&str] = &[
+    "https://fastly.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-fastly.json",
+    "https://cdn.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cdn.json",
+    "https://gcore.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-gcore.json",
+    "https://testingcf.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cf.json",
+    "https://github.com/weidaozhong/receipt-note-lite/releases/latest/download/latest.json",
+];
 
 /// 状态文件位于系统分配的应用数据目录（%APPDATA%\com.receiptnote.lite）
 fn state_file_path(app: &AppHandle) -> Result<PathBuf, String> {
@@ -138,6 +158,15 @@ fn clamp_to_visible_monitors(app: &AppHandle, x: f64, y: f64) -> (f64, f64) {
 
 fn show_main_window(app: &AppHandle) {
     if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        // 拔掉外接副屏导致主窗口越界时，自动拉回当前可见显示器内
+        if let (Ok(pos), Ok(scale)) = (window.outer_position(), window.scale_factor()) {
+            let lx = pos.x as f64 / scale;
+            let ly = pos.y as f64 / scale;
+            let (safe_x, safe_y) = clamp_to_visible_monitors(app, lx, ly);
+            if (safe_x - lx).abs() > 1.0 || (safe_y - ly).abs() > 1.0 {
+                let _ = window.set_position(tauri::LogicalPosition::new(safe_x, safe_y));
+            }
+        }
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -282,6 +311,8 @@ async fn open_receipt_window(app: AppHandle, id: String, x: f64, y: f64, pinned:
     if !is_valid_receipt_id(&id) {
         return Err("invalid receipt id".into());
     }
+    // 新撕出小票说明桌面已有可见便签，同步复位全局隐藏标记，避免下次按 Ctrl+Left 需要连按两次
+    ALL_NOTES_HIDDEN.store(false, Ordering::Relaxed);
     let label = format!("{RECEIPT_WINDOW_PREFIX}{id}");
     if app.get_webview_window(&label).is_some() {
         return Ok(());
@@ -363,6 +394,241 @@ fn focus_receipt_window(app: AppHandle, id: String) {
     }
 }
 
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateInfoPayload {
+    version: String,
+    body: Option<String>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateProgressPayload {
+    phase: String,
+    downloaded: u64,
+    total: Option<u64>,
+    percent: Option<u8>,
+}
+
+#[tauri::command]
+fn get_app_version(app: AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// 按上次成功线路优先生成遍历顺序，保证海内外均能快速命中可用节点
+fn ordered_update_route_indices() -> Vec<usize> {
+    let total = UPDATE_ROUTES.len();
+    let preferred = PREFERRED_UPDATE_ROUTE.load(Ordering::Relaxed) % total;
+    let mut order = Vec::with_capacity(total);
+    order.push(preferred);
+    for idx in 0..total {
+        if idx != preferred {
+            order.push(idx);
+        }
+    }
+    order
+}
+
+/// 针对单条更新线路构造带超时控制的 Tauri Updater（仍强制校验内置 Ed25519 公钥签名）
+fn build_route_updater(
+    app: &AppHandle,
+    route_url: &str,
+    timeout_secs: u64,
+) -> Result<tauri_plugin_updater::Updater, String> {
+    let parsed = Url::parse(route_url).map_err(|e| e.to_string())?;
+    app.updater_builder()
+        .endpoints(vec![parsed])
+        .map_err(|e| e.to_string())?
+        .timeout(Duration::from_secs(timeout_secs))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// 通过海内外多线路签名更新源检查最新版本（单源失败自动无缝切换下一线路）
+#[tauri::command]
+async fn check_for_update(app: AppHandle) -> Result<Option<UpdateInfoPayload>, String> {
+    let mut last_err = String::from("no update routes configured");
+
+    for idx in ordered_update_route_indices() {
+        let route_url = UPDATE_ROUTES[idx];
+        let updater = match build_route_updater(&app, route_url, 8) {
+            Ok(u) => u,
+            Err(err) => {
+                last_err = err;
+                continue;
+            }
+        };
+
+        match updater.check().await {
+            Ok(maybe_update) => {
+                PREFERRED_UPDATE_ROUTE.store(idx, Ordering::Relaxed);
+                return Ok(maybe_update.map(|item| UpdateInfoPayload {
+                    version: item.version,
+                    body: item.body,
+                }));
+            }
+            Err(err) => {
+                last_err = err.to_string();
+            }
+        }
+    }
+
+    Err(last_err)
+}
+
+/// 按可用线路下载并校验 Ed25519 签名，失败自动切换备用节点，成功后静默安装并重启
+#[tauri::command]
+async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
+    let mut last_err = String::from("update download failed");
+
+    for idx in ordered_update_route_indices() {
+        let route_url = UPDATE_ROUTES[idx];
+        let updater = match build_route_updater(&app, route_url, 60) {
+            Ok(u) => u,
+            Err(err) => {
+                last_err = err;
+                continue;
+            }
+        };
+
+        let update = match updater.check().await {
+            Ok(Some(item)) => item,
+            Ok(None) => return Ok(()),
+            Err(err) => {
+                last_err = err.to_string();
+                continue;
+            }
+        };
+
+        let mut downloaded: u64 = 0;
+        let app_for_chunk = app.clone();
+        let app_for_finish = app.clone();
+
+        let _ = app.emit(
+            "update-progress",
+            UpdateProgressPayload {
+                phase: "downloading".into(),
+                downloaded: 0,
+                total: None,
+                percent: Some(0),
+            },
+        );
+
+        match update
+            .download_and_install(
+                move |chunk_length, content_length| {
+                    downloaded = downloaded.saturating_add(chunk_length as u64);
+                    let percent = content_length
+                        .filter(|total| *total > 0)
+                        .map(|total| ((downloaded.saturating_mul(100)) / total).min(100) as u8);
+                    let _ = app_for_chunk.emit(
+                        "update-progress",
+                        UpdateProgressPayload {
+                            phase: "downloading".into(),
+                            downloaded,
+                            total: content_length,
+                            percent,
+                        },
+                    );
+                },
+                move || {
+                    let _ = app_for_finish.emit(
+                        "update-progress",
+                        UpdateProgressPayload {
+                            phase: "installing".into(),
+                            downloaded,
+                            total: None,
+                            percent: Some(100),
+                        },
+                    );
+                },
+            )
+            .await
+        {
+            Ok(()) => {
+                PREFERRED_UPDATE_ROUTE.store(idx, Ordering::Relaxed);
+                app.restart();
+            }
+            Err(err) => {
+                last_err = err.to_string();
+            }
+        }
+    }
+
+    Err(last_err)
+}
+
+/// 清洗用户建议文件名，剥离路径分隔符与 Windows 非法文件名字符
+fn sanitize_png_file_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') && !c.is_control())
+        .take(80)
+        .collect();
+    let trimmed = cleaned.trim().trim_matches('.');
+    if trimmed.is_empty() {
+        "receipt.png".to_string()
+    } else if trimmed.to_ascii_lowercase().ends_with(".png") {
+        trimmed.to_string()
+    } else {
+        format!("{trimmed}.png")
+    }
+}
+
+/// 弹出 Windows 原生「另存为」系统窗口保存小票 PNG；返回 true 表示已保存，false 表示用户取消
+#[tauri::command]
+async fn save_png_with_dialog(app: AppHandle, default_name: String, bytes: Vec<u8>) -> Result<bool, String> {
+    if bytes.is_empty() || bytes.len() > MAX_EXPORT_PNG_BYTES {
+        return Err("invalid png payload size".into());
+    }
+    let file_name = sanitize_png_file_name(&default_name);
+    let selected = app
+        .dialog()
+        .file()
+        .set_file_name(&file_name)
+        .add_filter("PNG 图片", &["png"])
+        .blocking_save_file();
+
+    let Some(file_path) = selected else {
+        return Ok(false);
+    };
+    let path = file_path
+        .into_path()
+        .map_err(|err| format!("invalid target path: {err:?}"))?;
+    fs::write(&path, &bytes).map_err(|e| e.to_string())?;
+    Ok(true)
+}
+
+/// 在用户默认系统浏览器中打开固定 GitHub Releases 页面（硬编码地址，杜绝命令注入）
+#[tauri::command]
+fn open_releases_page() -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        Command::new("cmd")
+            .args(["/C", "start", "", RELEASES_PAGE_URL])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(RELEASES_PAGE_URL)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open")
+            .arg(RELEASES_PAGE_URL)
+            .spawn()
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn show_main_printer(app: AppHandle) {
     show_main_window(&app);
@@ -389,7 +655,9 @@ fn main() {
             show_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             load_state_json,
             save_state_json,
@@ -400,6 +668,11 @@ fn main() {
             pause_global_shortcuts,
             sync_global_shortcuts,
             focus_receipt_window,
+            get_app_version,
+            check_for_update,
+            download_and_install_update,
+            save_png_with_dialog,
+            open_releases_page,
             show_main_printer,
             exit_app
         ])

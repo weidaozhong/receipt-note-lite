@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Receipt Note Lite",
-  "version": "1.3.0",
+  "version": "1.4.0",
   "identifier": "com.receiptnote.lite",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -31,6 +31,7 @@
   },
   "bundle": {
     "active": true,
+    "createUpdaterArtifacts": true,
     "targets": ["nsis"],
     "icon": [
       "icons/32x32.png",
@@ -47,6 +48,21 @@
         "installMode": "currentUser",
         "languages": ["SimpChinese", "English"],
         "displayLanguageSelector": false
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDk2RDIzQzkxNDM5QkU5NTcKUldSWDZadERrVHpTbG5GenlnYm9QRUVFdGkwRUIvd1JtSU1Ra3o1eEhJVnNMUG54aUU1bFVHY08K",
+      "endpoints": [
+        "https://fastly.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-fastly.json",
+        "https://cdn.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cdn.json",
+        "https://gcore.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-gcore.json",
+        "https://testingcf.jsdelivr.net/gh/weidaozhong/receipt-note-lite@release-cdn/latest-cf.json",
+        "https://github.com/weidaozhong/receipt-note-lite/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
       }
     }
   }

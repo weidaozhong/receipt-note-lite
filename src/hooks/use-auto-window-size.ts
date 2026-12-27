@@ -12,6 +12,7 @@ export function useAutoWindowSize(
   targetRef: RefObject<HTMLElement | null>,
   enabled: boolean,
   onSized?: () => void,
+  watchKey?: unknown,
 ): void {
   useEffect(() => {
     const element = targetRef.current;
@@ -41,5 +42,5 @@ export function useAutoWindowSize(
       observer.disconnect();
       cancelAnimationFrame(frame);
     };
-  }, [enabled, targetRef, onSized]);
+  }, [enabled, targetRef, onSized, watchKey]);
 }

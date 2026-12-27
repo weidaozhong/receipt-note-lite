@@ -52,6 +52,12 @@ export interface I18nStrings {
   archiveNote: string;
   deleteNote: string;
   confirmDelete: string;
+  deleteConfirmTitle: string;
+  deleteConfirmDesc: string;
+  deleteConfirmAction: string;
+  clearArchiveConfirmTitle: string;
+  reopenPrinter: string;
+  resizeEditorHint: string;
   translucentOn: string;
   translucentOff: string;
   loadToPrinter: string;
@@ -101,6 +107,19 @@ export interface I18nStrings {
     shortcutActions: Record<ShortcutActionId, string>;
     language: string;
     scale: string;
+    updateTitle: string;
+    updateIdleHint: string;
+    updateCheck: string;
+    updateChecking: string;
+    updateUpToDate: string;
+    updateAvailable: string;
+    updateDownload: string;
+    updateDownloading: string;
+    updateDownloadedPrefix: string;
+    updateInstalling: string;
+    updateError: string;
+    updateManualDownload: string;
+    updateRetry: string;
     fonts: { mono: string; serif: string; sans: string };
     sizes: { sm: string; md: string; lg: string };
     widths: { narrow: string; standard: string; wide: string };
@@ -160,7 +179,13 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     unpinNote: '取消置顶',
     archiveNote: '归档',
     deleteNote: '直接删除',
-    confirmDelete: '再次点击确认删除',
+    confirmDelete: '确认删除',
+    deleteConfirmTitle: '确认删除这张小票？',
+    deleteConfirmDesc: '删除后无法恢复',
+    deleteConfirmAction: '确认删除',
+    clearArchiveConfirmTitle: '清空全部已归档小票？',
+    reopenPrinter: '呼出打印机',
+    resizeEditorHint: '拖拽边缘或横条调整大小（双击恢复默认）',
     translucentOn: '半透明显示',
     translucentOff: '恢复不透明',
     loadToPrinter: '载入重打',
@@ -221,6 +246,19 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       },
       language: '界面语言',
       scale: '机身显示缩放',
+      updateTitle: '软件版本',
+      updateIdleHint: '检查并自动更新',
+      updateCheck: '检查更新',
+      updateChecking: '正在检查…',
+      updateUpToDate: '已是最新版本',
+      updateAvailable: '发现新版本',
+      updateDownload: '一键更新',
+      updateDownloading: '正在下载更新...',
+      updateDownloadedPrefix: '已下载',
+      updateInstalling: '正在安装重启...',
+      updateError: '更新源连接失败',
+      updateManualDownload: '手动下载',
+      updateRetry: '重试',
       fonts: { mono: '等宽小票', serif: '复古衬线', sans: '无衬线体' },
       sizes: { sm: '紧凑', md: '标准', lg: '放大' },
       widths: { narrow: '58mm 窄', standard: '68mm 中', wide: '80mm 宽' },
@@ -300,7 +338,13 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     unpinNote: '取消置頂',
     archiveNote: '封存',
     deleteNote: '直接刪除',
-    confirmDelete: '再次點擊確認刪除',
+    confirmDelete: '確認刪除',
+    deleteConfirmTitle: '確認刪除這張小票？',
+    deleteConfirmDesc: '刪除後無法復原',
+    deleteConfirmAction: '確認刪除',
+    clearArchiveConfirmTitle: '清空全部已封存小票？',
+    reopenPrinter: '呼出印表機',
+    resizeEditorHint: '拖曳邊緣或橫條調整大小（雙擊恢復預設）',
     translucentOn: '半透明顯示',
     translucentOff: '恢復不透明',
     loadToPrinter: '載入重印',
@@ -361,6 +405,19 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       },
       language: '介面語言',
       scale: '機身顯示縮放',
+      updateTitle: '軟體版本',
+      updateIdleHint: '檢查並自動更新',
+      updateCheck: '檢查更新',
+      updateChecking: '正在檢查…',
+      updateUpToDate: '已是最新版本',
+      updateAvailable: '發現新版本',
+      updateDownload: '一鍵更新',
+      updateDownloading: '正在下載更新...',
+      updateDownloadedPrefix: '已下載',
+      updateInstalling: '正在安裝重啟...',
+      updateError: '更新來源連線失敗',
+      updateManualDownload: '手動下載',
+      updateRetry: '重試',
       fonts: { mono: '等寬小票', serif: '復古襯線', sans: '無襯線體' },
       sizes: { sm: '精簡', md: '標準', lg: '加大' },
       widths: { narrow: '58mm 窄', standard: '68mm 中', wide: '80mm 寬' },
@@ -440,7 +497,13 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     unpinNote: 'Unpin',
     archiveNote: 'Archive',
     deleteNote: 'Delete',
-    confirmDelete: 'Click again to delete',
+    confirmDelete: 'Confirm Delete',
+    deleteConfirmTitle: 'Delete this receipt?',
+    deleteConfirmDesc: 'This cannot be undone.',
+    deleteConfirmAction: 'Delete',
+    clearArchiveConfirmTitle: 'Clear all archived notes?',
+    reopenPrinter: 'Show Printer',
+    resizeEditorHint: 'Drag edges or handle to resize (double-click to reset)',
     translucentOn: 'Translucent',
     translucentOff: 'Opaque',
     loadToPrinter: 'Load to printer',
@@ -501,6 +564,19 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       },
       language: 'Language',
       scale: 'Printer Scale',
+      updateTitle: 'Version',
+      updateIdleHint: 'Check for updates',
+      updateCheck: 'Check',
+      updateChecking: 'Checking…',
+      updateUpToDate: 'Up to date',
+      updateAvailable: 'Update ready',
+      updateDownload: 'Update',
+      updateDownloading: 'Downloading...',
+      updateDownloadedPrefix: 'Downloaded',
+      updateInstalling: 'Installing...',
+      updateError: 'Connection failed',
+      updateManualDownload: 'Manual',
+      updateRetry: 'Retry',
       fonts: { mono: 'Thermal Mono', serif: 'Vintage Serif', sans: 'Clean Sans' },
       sizes: { sm: 'Small', md: 'Medium', lg: 'Large' },
       widths: { narrow: '58mm', standard: '68mm', wide: '80mm' },
@@ -580,7 +656,13 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     unpinNote: '解除',
     archiveNote: '保管',
     deleteNote: '削除',
-    confirmDelete: 'もう一度クリックで削除',
+    confirmDelete: '削除する',
+    deleteConfirmTitle: 'このメモを削除しますか？',
+    deleteConfirmDesc: '削除後は元に戻せません',
+    deleteConfirmAction: '削除する',
+    clearArchiveConfirmTitle: 'アーカイブをすべて削除しますか？',
+    reopenPrinter: '本体を表示',
+    resizeEditorHint: '端やハンドルをドラッグしてサイズ調整（ダブルクリックで戻す）',
     translucentOn: '半透明表示',
     translucentOff: '不透明に戻す',
     loadToPrinter: '本体へ読込',
@@ -641,6 +723,19 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       },
       language: '言語',
       scale: '本体サイズ倍率',
+      updateTitle: 'バージョン',
+      updateIdleHint: '更新を確認',
+      updateCheck: '更新を確認',
+      updateChecking: '確認中…',
+      updateUpToDate: '最新です',
+      updateAvailable: '新しいバージョン',
+      updateDownload: '今すぐ更新',
+      updateDownloading: '更新をダウンロード中...',
+      updateDownloadedPrefix: 'ダウンロード済み',
+      updateInstalling: 'インストール中...',
+      updateError: '更新サーバーに接続不可',
+      updateManualDownload: '手動',
+      updateRetry: '再試行',
       fonts: { mono: '等幅レシート', serif: 'レトロ明朝', sans: 'ゴシック' },
       sizes: { sm: '小', md: '中', lg: '大' },
       widths: { narrow: '58mm 細', standard: '68mm 標準', wide: '80mm 広' },

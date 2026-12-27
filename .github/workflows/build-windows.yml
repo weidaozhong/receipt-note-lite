@@ -39,12 +39,14 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: 'Receipt Note Lite ${{ github.ref_name }}'
           releaseBody: 'Windows 10 / 11 轻量安装包与单文件便携版。直接调用系统自带 WebView2 运行时，完全离线本地保存。'
           releaseDraft: false
           prerelease: false
+          includeUpdaterJson: true
 
       - name: Attach portable exe to release
         if: startsWith(github.ref, 'refs/tags/')
@@ -56,6 +58,78 @@ jobs:
           $portable = "Receipt-Note-Lite-$tag-portable.exe"
           Copy-Item "src-tauri/target/release/receipt-note-lite.exe" $portable
           gh release upload $tag $portable --clobber
+
+      - name: Publish global & China CDN updater mirror
+        if: startsWith(github.ref, 'refs/tags/')
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $version = $tag.TrimStart('v')
+          $repo = "${{ github.repository }}"
+          $nsisDir = "src-tauri/target/release/bundle/nsis"
+          $setup = Get-ChildItem "$nsisDir/*-setup.exe" | Select-Object -First 1
+          $sigFile = Get-ChildItem "$nsisDir/*-setup.exe.sig" | Select-Object -First 1
+          if (-not $setup -or -not $sigFile) {
+            throw "Missing signed NSIS installer or .sig file in $nsisDir"
+          }
+
+          $signature = (Get-Content -Raw $sigFile.FullName).Trim()
+          $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+          $cdnFileName = "Receipt-Note-Lite-$version-x64-setup.exe"
+
+          $mirrorDir = Join-Path $env:RUNNER_TEMP "release-cdn"
+          if (Test-Path $mirrorDir) { Remove-Item -Recurse -Force $mirrorDir }
+          New-Item -ItemType Directory -Force -Path $mirrorDir | Out-Null
+          Copy-Item $setup.FullName (Join-Path $mirrorDir $cdnFileName)
+
+          $hosts = @{
+            "latest-fastly.json" = "https://fastly.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
+            "latest-cdn.json"    = "https://cdn.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
+            "latest-gcore.json"  = "https://gcore.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
+            "latest-cf.json"     = "https://testingcf.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
+          }
+
+          foreach ($entry in $hosts.GetEnumerator()) {
+            $manifest = [ordered]@{
+              version   = $version
+              notes     = "Receipt Note Lite $tag"
+              pub_date  = $pubDate
+              platforms = [ordered]@{
+                "windows-x86_64" = [ordered]@{
+                  signature = $signature
+                  url       = $entry.Value
+                }
+                "windows-x86_64-nsis" = [ordered]@{
+                  signature = $signature
+                  url       = $entry.Value
+                }
+              }
+            } | ConvertTo-Json -Depth 4
+            $outPath = Join-Path $mirrorDir $entry.Key
+            [System.IO.File]::WriteAllText($outPath, $manifest, (New-Object System.Text.UTF8Encoding($false)))
+          }
+
+          Push-Location $mirrorDir
+          git init -b release-cdn
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -m "chore: publish signed updater mirror for $tag"
+          git remote add origin "https://x-access-token:$env:GITHUB_TOKEN@github.com/$repo.git"
+          git push --force origin release-cdn
+          Pop-Location
+
+          # 主动刷新 jsDelivr 边缘缓存，确保海内外几秒内拿到最新版清单
+          foreach ($manifestName in $hosts.Keys) {
+            try {
+              Invoke-WebRequest -Uri "https://purge.jsdelivr.net/gh/$repo@release-cdn/$manifestName" -UseBasicParsing -TimeoutSec 10 | Out-Null
+              Write-Output "Purged jsDelivr cache: $manifestName"
+            } catch {
+              Write-Output "Purge skipped for $manifestName : $($_.Exception.Message)"
+            }
+          }
 
       - name: Build installer (manual run)
         if: ${{ !startsWith(github.ref, 'refs/tags/') }}

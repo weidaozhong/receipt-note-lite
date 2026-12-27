@@ -20,6 +20,11 @@
 *::before,
 *::after {
   box-sizing: border-box;
+  scrollbar-width: none;
+}
+
+*::-webkit-scrollbar {
+  display: none;
 }
 
 html,
@@ -102,6 +107,45 @@ html[data-mode='receipt'] body {
   z-index: 8000;
 }
 
+.desk__reopen-btn {
+  position: fixed;
+  left: 28px;
+  top: 28px;
+  z-index: 9500;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(250, 247, 241, 0.94);
+  color: #2b2621;
+  font-size: 12.5px;
+  font-weight: 600;
+  border: 1px solid rgba(90, 75, 55, 0.14);
+  box-shadow: 0 6px 18px -6px rgba(45, 34, 22, 0.24);
+  backdrop-filter: blur(8px);
+  transition: transform var(--dur-fast) var(--ease-press), background var(--dur-fast) ease;
+}
+
+.desk__reopen-btn:hover {
+  background: #fffdfa;
+}
+
+.desk__reopen-btn:active {
+  transform: scale(0.96);
+}
+
+.desk__reopen-btn kbd {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.06);
+  color: #6b6156;
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 600;
+}
+
 .desk__badge {
   position: fixed;
   left: 50%;
@@ -146,15 +190,16 @@ html[data-mode='receipt'] body {
   transform-origin: 50% 0;
   cursor: grab;
   touch-action: none;
-  transition: transform var(--dur-mid) var(--ease-out), filter var(--dur-mid) var(--ease-out);
+  transition: transform var(--dur-mid) var(--ease-out);
   filter: drop-shadow(0 1px 1px rgba(60, 45, 30, 0.16)) drop-shadow(0 8px 14px rgba(60, 45, 30, 0.16));
 }
 
 .desk-receipt.is-dragging {
   cursor: grabbing;
-  transition: filter var(--dur-mid) var(--ease-out);
-  transform: rotate(0deg) scale(1.02);
-  filter: drop-shadow(0 2px 2px rgba(60, 45, 30, 0.14)) drop-shadow(0 22px 26px rgba(60, 45, 30, 0.24));
+  /* 拖动时交给 GPU 合成 translate3d，停用位置过渡并收敛为单层阴影确保 120Hz+ 满帧跟手 */
+  will-change: transform;
+  transition: none;
+  filter: drop-shadow(0 16px 20px rgba(60, 45, 30, 0.24));
 }
 
 .desk-receipt.is-stacked {
@@ -196,6 +241,11 @@ html[data-mode='receipt'] body {
   cursor: grab;
 }
 
+/* 短小票在桌面悬浮窗打开右键菜单时临时保底高度，确保「归档/直接删除」不被窗口底边裁切 */
+.window-root--receipt.has-context-menu {
+  min-height: 288px;
+}
+
 .window-root--receipt .receipt {
   transform: rotate(var(--tilt, 0deg));
   transform-origin: 50% 0;
@@ -215,13 +265,13 @@ html[data-mode='receipt'] body {
   display: flex;
   flex-direction: column;
   align-items: center;
-  width: 336px;
+  width: var(--printer-w, 336px);
 }
 
 .printer {
   position: relative;
   z-index: 2;
-  width: 336px;
+  width: var(--printer-w, 336px);
   padding: 12px 14px 0;
   border-radius: 26px 26px 22px 22px;
   color: var(--shell-text);
@@ -233,6 +283,67 @@ html[data-mode='receipt'] body {
     inset 1px 0 0 rgba(255, 255, 255, 0.18),
     0 1px 2px rgba(40, 30, 20, 0.12),
     0 16px 26px -14px rgba(40, 30, 20, 0.45);
+}
+
+/* 打印机临时缩放边缘热区：平时完全隐形，移入右侧/右下角可顺滑拖宽/拖高，双击复位 */
+.printer__edge-resize {
+  position: absolute;
+  z-index: 5;
+  touch-action: none;
+}
+
+.printer__edge-resize--right {
+  top: 44px;
+  right: -4px;
+  bottom: 24px;
+  width: 10px;
+  cursor: ew-resize;
+}
+
+.printer__edge-resize--right::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  top: 50%;
+  width: 3px;
+  height: 36px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  background: transparent;
+  transition: background var(--dur-fast) ease, height var(--dur-fast) var(--ease-out);
+}
+
+.printer__edge-resize--right:hover::after,
+.printer__edge-resize--right.is-dragging::after {
+  height: 52px;
+  background: color-mix(in srgb, var(--accent) 68%, transparent);
+}
+
+.printer__edge-resize--corner {
+  right: -4px;
+  bottom: -4px;
+  width: 18px;
+  height: 18px;
+  cursor: nwse-resize;
+  border-radius: 0 0 16px 0;
+}
+
+.printer__edge-resize--corner::after {
+  content: '';
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  width: 8px;
+  height: 8px;
+  border-right: 2px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-bottom-right-radius: 5px;
+  transition: border-color var(--dur-fast) ease;
+}
+
+.printer__edge-resize--corner:hover::after,
+.printer__edge-resize--corner.is-dragging::after {
+  border-color: color-mix(in srgb, var(--accent) 80%, transparent);
 }
 
 /* 注塑外壳的细微颗粒感 */
@@ -490,6 +601,22 @@ html[data-mode='printer'] .printer__top {
   color: rgba(255, 250, 246, 0.9);
 }
 
+.tool-btn__dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 1.5px var(--shell);
+}
+
+.printer--persimmon .tool-btn__dot {
+  background: #fffdfa;
+  box-shadow: 0 0 0 1.5px #d9724b;
+}
+
 .tool-btn__badge {
   position: absolute;
   top: 2px;
@@ -580,6 +707,14 @@ html[data-mode='printer'] .printer__top {
   gap: 0;
 }
 
+.printer__bay.is-resized .printer__editor-row {
+  height: var(--well-editor-h, 86px);
+}
+
+.printer__bay.is-resized .printer__textarea {
+  height: 100%;
+}
+
 .printer__editor-row.has-gutter {
   gap: 6px;
 }
@@ -632,7 +767,11 @@ html[data-mode='printer'] .printer__top {
   line-break: strict;
   outline: none;
   user-select: text;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.printer__textarea::-webkit-scrollbar {
+  display: none;
 }
 
 .printer__well-barcode {
@@ -657,8 +796,46 @@ html[data-mode='printer'] .printer__top {
   font-weight: 400;
 }
 
+.printer__resizer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 11px;
+  margin-top: 1px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.printer__resizer-bar {
+  width: 34px;
+  height: 3.5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--shell-subtext) 34%, transparent);
+  transition: width var(--dur-fast) var(--ease-out), background var(--dur-fast) ease;
+}
+
+.printer__resizer:hover .printer__resizer-bar,
+.printer__resizer.is-dragging .printer__resizer-bar {
+  width: 52px;
+  background: var(--accent);
+}
+
+.printer__resizer.is-expanded .printer__resizer-bar {
+  width: 44px;
+  background: color-mix(in srgb, var(--accent) 62%, var(--shell-subtext));
+}
+
+.printer--persimmon .printer__resizer-bar {
+  background: rgba(255, 250, 246, 0.36);
+}
+
+.printer--persimmon .printer__resizer:hover .printer__resizer-bar,
+.printer--persimmon .printer__resizer.is-dragging .printer__resizer-bar {
+  background: #fffdfa;
+}
+
 .printer__formats {
-  margin-top: 9px;
+  margin-top: 2px;
 }
 
 .format-picker {
@@ -795,8 +972,8 @@ html[data-mode='printer'] .printer__top {
 
 /* 「打开」页签：机身内快速检索桌面中与已归档小票 */
 .printer__open-pane {
-  min-height: 226px;
-  max-height: 248px;
+  min-height: var(--open-pane-h, 226px);
+  max-height: var(--open-pane-h, 248px);
   margin-bottom: 12px;
   padding: 8px;
   border-radius: 14px;
@@ -885,7 +1062,11 @@ html[data-mode='printer'] .printer__top {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  scrollbar-width: thin;
+  scrollbar-width: none;
+}
+
+.open-scroll::-webkit-scrollbar {
+  display: none;
 }
 
 .open-group__head {
@@ -953,6 +1134,58 @@ html[data-mode='printer'] .printer__top {
   color: #fffdfa;
   font-size: 12px;
   font-weight: 600;
+}
+
+/* 「打开」页签内联删除确认条 */
+.open-confirm {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 8px 7px 10px;
+  border-radius: 10px;
+  background: #fff4f1;
+  color: #3a1d17;
+  box-shadow: inset 0 0 0 1px rgba(194, 65, 43, 0.25);
+  animation: context-in 140ms var(--ease-out) both;
+}
+
+.printer--obsidian .open-confirm {
+  background: rgba(194, 65, 43, 0.22);
+  color: #ffece6;
+  box-shadow: inset 0 0 0 1px rgba(240, 125, 92, 0.35);
+}
+
+.open-confirm__msg {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
+.open-confirm__msg span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.open-confirm__icon {
+  flex: none;
+  color: #c2412b;
+}
+
+.printer--obsidian .open-confirm__icon {
+  color: #ff9d82;
+}
+
+.open-confirm__actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex: none;
 }
 
 .retract-icon-btn {
@@ -1137,6 +1370,16 @@ html[data-mode='printer'] .printer__top {
   }
 }
 
+.cutter__fill {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, color-mix(in srgb, var(--accent) 26%, transparent), color-mix(in srgb, var(--accent) 44%, transparent));
+  transform-origin: left center;
+  transform: scaleX(0);
+  pointer-events: none;
+}
+
 .cutter__grip {
   position: absolute;
   left: 4px;
@@ -1148,8 +1391,9 @@ html[data-mode='printer'] .printer__top {
     repeating-linear-gradient(90deg, rgba(0, 0, 0, 0.22) 0 1px, transparent 1px 4px) center / 14px 8px no-repeat,
     linear-gradient(180deg, #ffffff, #d7d8d5);
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
-  transition: transform 260ms var(--ease-out);
+  transition: transform 200ms var(--ease-out);
   touch-action: none;
+  will-change: transform;
 }
 
 .cutter.is-ready .cutter__grip {
@@ -1158,19 +1402,25 @@ html[data-mode='printer'] .printer__top {
     repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.55) 0 1px, transparent 1px 4px) center / 14px 8px no-repeat,
     linear-gradient(180deg, color-mix(in srgb, var(--accent) 85%, #fff), var(--accent));
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.35);
-  animation: grip-nudge 1.8s var(--ease-out) 0.3s 2;
+  animation: grip-nudge 1.6s var(--ease-out) 0.35s 1;
+}
+
+/* 鼠标移入或开始拖动切刀时立即停止引导微动，防止关键帧与手动拖动打架导致卡顿 */
+.cutter.is-ready:hover .cutter__grip,
+.cutter.is-dragging .cutter__grip {
+  animation: none;
 }
 
 @keyframes grip-nudge {
   0%,
   100% {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
   35% {
-    transform: translateX(8px);
+    transform: translate3d(8px, 0, 0);
   }
   65% {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1250,24 +1500,25 @@ html[data-mode='printer'] .printer__top {
 
 .paper-output__paper {
   filter: drop-shadow(0 1px 1px rgba(60, 45, 30, 0.14)) drop-shadow(0 6px 8px rgba(60, 45, 30, 0.14));
+  will-change: transform;
 }
 
 .paper-output__feed.is-feeding .paper-output__paper {
-  /* NOTE: steps(18) 与送纸音效的 18 个步进节拍一一对应，模拟热敏机逐行送纸的顿挫 */
-  animation: paper-feed 1000ms steps(18, end) both;
+  /* 满帧 GPU 平滑送纸（取代 18fps steps 顿挫感），热敏机械节拍交给 CC0 步进音效呈现 */
+  animation: paper-feed 680ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
 }
 
 .paper-output__feed.is-handoff .paper-output__paper {
-  transform: translateY(2px);
+  transform: translate3d(0, 2px, 0);
   transition: transform 120ms var(--ease-out);
 }
 
 @keyframes paper-feed {
   from {
-    transform: translateY(-100%);
+    transform: translate3d(0, -100%, 0);
   }
   to {
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
@@ -1287,6 +1538,7 @@ html[data-mode='printer'] .printer__top {
   font-family: var(--receipt-font);
   font-size: var(--receipt-size);
   line-height: 1.55;
+  contain: layout style;
 }
 
 /* 上沿锯齿 */
@@ -1318,11 +1570,9 @@ html[data-mode='printer'] .printer__top {
   transition: opacity 150ms ease;
 }
 
-/* 58mm 窄小票悬停工具条出现时柔和淡隐顶部行，杜绝 5 枚按钮与品牌字样撞车 */
-.receipt--narrow.receipt-card:hover .receipt__head,
-.receipt--narrow.receipt-card:focus-within .receipt__head,
-.receipt--has-sticker.receipt-card:hover .receipt__head,
-.receipt--has-sticker.receipt-card:focus-within .receipt__head {
+/* 悬停工具条出现时柔和淡隐顶部品牌与编号行，杜绝 6 枚按钮与顶部字样撞车 */
+.receipt-card:not(.is-editing):hover .receipt__head,
+.receipt-card:not(.is-editing):focus-within .receipt__head {
   opacity: 0.14;
 }
 
@@ -1492,6 +1742,11 @@ html[data-mode='printer'] .printer__top {
   font-variant-numeric: tabular-nums;
 }
 
+.receipt__done-all {
+  color: #2f8f54;
+  font-weight: 700;
+}
+
 .receipt__barcode {
   display: flex;
   flex-direction: column;
@@ -1628,6 +1883,16 @@ html[data-mode='printer'] .printer__top {
   color: #2f8f54;
 }
 
+.receipt-toolbar__btn--danger:hover {
+  background: rgba(194, 65, 43, 0.12);
+  color: #c2412b;
+}
+
+.receipt-toolbar__btn--danger.is-confirming {
+  background: #c2412b;
+  color: #fffdfa;
+}
+
 .receipt-pin-badge {
   position: absolute;
   top: 10px;
@@ -1643,6 +1908,57 @@ html[data-mode='printer'] .printer__top {
 .receipt-card:hover .receipt-pin-badge,
 .receipt-card:focus-within .receipt-pin-badge {
   opacity: 0;
+}
+
+/* 小票内联删除确认蒙层：第一下点击即给出清晰引导与动作按钮，适配窄纸宽与独立小票窗 */
+.receipt-confirm {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  display: grid;
+  place-items: center;
+  padding: 14px;
+  background: color-mix(in srgb, var(--paper-bg) 86%, rgba(40, 28, 18, 0.16));
+  backdrop-filter: blur(4px);
+  animation: paper-fade-in 130ms ease both;
+}
+
+.receipt-confirm__card {
+  width: 100%;
+  max-width: 210px;
+  padding: 12px 12px 11px;
+  border-radius: 12px;
+  background: #fffdfa;
+  color: #2b2621;
+  font-family: var(--ui-font);
+  box-shadow:
+    0 0 0 1px rgba(194, 65, 43, 0.2),
+    0 8px 20px -6px rgba(45, 30, 18, 0.24);
+  animation: context-in 150ms var(--ease-out) both;
+}
+
+.receipt-confirm__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.receipt-confirm__icon {
+  flex: none;
+  color: #c2412b;
+}
+
+.receipt-confirm__title {
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.3;
+}
+
+.receipt-confirm__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
 }
 
 /* 原位编辑 */
@@ -1675,6 +1991,8 @@ html[data-mode='printer'] .printer__top {
 .receipt-editor__content {
   padding: 6px 8px;
   resize: none;
+  max-height: 55vh;
+  overflow-y: auto;
   line-height: 1.55;
   line-break: strict;
   font-size: 0.95em;
@@ -1792,6 +2110,16 @@ html[data-mode='printer'] .printer__top {
   background: #a1391e;
 }
 
+.mini-btn--danger {
+  background: #c2412b;
+  color: #fffdfa;
+  font-weight: 600;
+}
+
+.mini-btn--danger:hover {
+  background: #a83522;
+}
+
 .mini-btn:disabled {
   opacity: 0.45;
 }
@@ -1826,7 +2154,7 @@ html[data-mode='printer'] .printer__top {
  * --------------------------------------------------------- */
 .side-panel {
   width: 342px;
-  max-height: min(608px, calc(100vh - 40px));
+  max-height: min(680px, calc(100vh - 36px));
   display: flex;
   flex-direction: column;
   border-radius: 22px;
@@ -1852,7 +2180,7 @@ html[data-mode='printer'] .printer__top {
 }
 
 html[data-mode='printer'] .side-panel {
-  max-height: 590px;
+  max-height: 660px;
 }
 
 .panel-tabs {
@@ -1887,6 +2215,13 @@ html[data-mode='printer'] .side-panel {
   color: var(--shell-text);
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.panel-tabs__dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
 }
 
 .panel-tab-content {
@@ -1977,6 +2312,154 @@ html[data-mode='printer'] .side-panel {
   background: rgba(194, 65, 43, 0.18);
 }
 
+/* 版本信息与检查/一键更新卡片 */
+.update-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 10px 9px 12px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.04);
+  overflow: hidden;
+}
+
+.update-card__info {
+  min-width: 0;
+  flex: 1;
+}
+
+.update-card__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.update-card__title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--shell-text);
+}
+
+.update-card__ver {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.06);
+  color: var(--shell-subtext);
+  font-family: var(--mono-font);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.update-card__status {
+  margin-top: 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--shell-subtext);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.update-card__manual {
+  flex: none;
+  color: var(--shell-text);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  opacity: 0.78;
+}
+
+.update-card__manual:hover {
+  opacity: 1;
+}
+
+.update-card__status.is-up-to-date {
+  color: #2c7a4b;
+}
+
+.update-card__status.is-available,
+.update-card__status.is-downloading,
+.update-card__status.is-installing {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.update-card__status.is-error {
+  color: #b53a23;
+}
+
+.update-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 9px;
+  background: var(--shell-light);
+  color: var(--shell-text);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1), inset 0 0 0 1px rgba(0, 0, 0, 0.08);
+  transition:
+    background var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-press),
+    filter var(--dur-fast) ease;
+}
+
+.update-btn:hover:not(:disabled) {
+  filter: brightness(0.98);
+}
+
+.update-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.update-btn--accent {
+  background: color-mix(in srgb, var(--accent) 80%, #5c1806);
+  color: #fffdfa;
+  box-shadow: 0 2px 6px -2px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.update-btn--accent:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.update-btn.is-busy {
+  cursor: wait;
+  opacity: 0.92;
+}
+
+.update-btn__spin {
+  animation: update-spin 900ms linear infinite;
+}
+
+@keyframes update-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.update-card__bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: var(--accent);
+  transform-origin: left center;
+  transform: scaleX(var(--update-progress, 0.1));
+  transition: transform 220ms var(--ease-out);
+}
+
 /* 归档/删除轻量撤销提示条 */
 .undo-toast {
   position: fixed;
@@ -2063,25 +2546,11 @@ html[data-mode='printer'] .side-panel {
   flex: 1;
   overflow-y: auto;
   padding: 2px 16px 16px;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 0, 0, 0.18) transparent;
+  scrollbar-width: none;
 }
 
 .panel-body::-webkit-scrollbar {
-  width: 5px;
-}
-
-.panel-body::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.panel-body::-webkit-scrollbar-thumb {
-  border-radius: 999px;
-  background: rgba(0, 0, 0, 0.16);
-}
-
-.side-panel--obsidian .panel-body::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.2);
+  display: none;
 }
 
 .panel-subtitle {
@@ -2585,6 +3054,7 @@ html[data-mode='printer'] .side-panel {
 .side-panel--obsidian .accent-tile,
 .side-panel--obsidian .toggle-list,
 .side-panel--obsidian .shortcut-list,
+.side-panel--obsidian .update-card,
 .side-panel--obsidian .archive-item,
 .side-panel--obsidian .archive-empty {
   background: rgba(255, 255, 255, 0.06);
@@ -2598,6 +3068,23 @@ html[data-mode='printer'] .side-panel {
 .side-panel--obsidian .exit-app-btn {
   background: rgba(230, 99, 65, 0.2);
   color: #ffb8a4;
+}
+
+.side-panel--obsidian .update-card__ver {
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.side-panel--obsidian .update-card__status.is-up-to-date {
+  color: #77d49c;
+}
+
+.side-panel--obsidian .update-card__status.is-error {
+  color: #ffb8a4;
+}
+
+.side-panel--obsidian .update-btn:not(.update-btn--accent) {
+  background: #464a4f;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.3), inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
 .side-panel--obsidian .shortcut-keycap {
@@ -2668,6 +3155,9 @@ html[data-mode='printer'] .side-panel {
   position: fixed;
   z-index: 9999;
   min-width: 152px;
+  max-height: calc(100vh - 14px);
+  overflow-y: auto;
+  scrollbar-width: none;
   padding: 5px;
   border-radius: 12px;
   background: #fffdf9;
@@ -2677,6 +3167,10 @@ html[data-mode='printer'] .side-panel {
     0 4px 12px -4px rgba(40, 30, 20, 0.18),
     0 14px 28px -10px rgba(40, 30, 20, 0.24);
   animation: context-in 140ms var(--ease-out) both;
+}
+
+.context-menu::-webkit-scrollbar {
+  display: none;
 }
 
 @keyframes context-in {
@@ -2738,6 +3232,9 @@ html[data-mode='printer'] .side-panel {
   }
 
   .context-menu,
+  .open-confirm,
+  .receipt-confirm,
+  .receipt-confirm__card,
   .onboarding-pill,
   .undo-toast {
     animation: paper-fade-in 140ms ease both;
@@ -2762,6 +3259,7 @@ html[data-mode='printer'] .side-panel {
   .retract-icon-btn:active,
   .clear-draft-btn:active,
   .shortcut-keycap:active,
+  .update-btn:active:not(:disabled),
   .receipt-toolbar__btn:active,
   .accent-tile:hover,
   .print-btn:active:not(:disabled),
@@ -2769,6 +3267,11 @@ html[data-mode='printer'] .side-panel {
   .paper-swatch:hover,
   .shell-swatch:hover {
     transform: none;
+  }
+
+  .update-btn__spin {
+    animation: none;
+    opacity: 0.72;
   }
 
   .cutter__grip,

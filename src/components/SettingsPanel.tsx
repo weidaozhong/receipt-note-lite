@@ -1,5 +1,5 @@
 import { useState, type CSSProperties, type ReactNode } from 'react';
-import { Palette, Power, Settings2 } from 'lucide-react';
+import { Check, Loader2, Palette, Power, RefreshCw, Settings2 } from 'lucide-react';
 import type {
   AccentStyleId,
   AppSettings,
@@ -13,14 +13,17 @@ import type {
   TextSizeId,
 } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
+import type { AppUpdaterState } from '../hooks/use-app-updater';
 import { ACCENT_OPTIONS, FONT_FAMILY_CSS, PAPER_THEMES, PRINTER_THEMES, SCALE_OPTIONS } from '../constants/themes';
-import { playClickSound } from '../utils/sound';
+import { playClickSound, playSwitchSound } from '../utils/sound';
+import { openReleasesPage } from '../utils/tauri-bridge';
 import { AccentOptionIcon } from './ReceiptAccent';
 import { ShortcutEditor } from './ShortcutEditor';
 
 interface SettingsPanelProps {
   t: I18nStrings;
   settings: AppSettings;
+  updater: AppUpdaterState;
   shortcutError: string | null;
   isDesktopWindow: boolean;
   onChange: (patch: Partial<AppSettings>) => void;
@@ -103,6 +106,7 @@ function Toggle({ label, checked, onChange }: { label: string; checked: boolean;
 export function SettingsPanel({
   t,
   settings,
+  updater,
   shortcutError,
   isDesktopWindow,
   onChange,
@@ -112,6 +116,40 @@ export function SettingsPanel({
 }: SettingsPanelProps) {
   const s = t.settings;
   const [tab, setTab] = useState<'appearance' | 'system'>('appearance');
+
+  const isBusyUpdate = updater.status === 'checking' || updater.status === 'downloading' || updater.status === 'installing';
+  const showProgressBar = updater.status === 'downloading' || updater.status === 'installing';
+  const progressRatio = Math.max(0.06, Math.min(1, (updater.percent ?? 12) / 100));
+
+  const updateSubtext = (() => {
+    switch (updater.status) {
+      case 'checking':
+        return s.updateChecking;
+      case 'up-to-date':
+        return s.updateUpToDate;
+      case 'available':
+        return `${s.updateAvailable} v${updater.latestVersion ?? ''}`;
+      case 'downloading':
+        return updater.percent !== null ? `${s.updateDownloadedPrefix} ${updater.percent}%` : s.updateChecking;
+      case 'installing':
+        return s.updateInstalling;
+      case 'error':
+        return s.updateError;
+      default:
+        return s.updateIdleHint;
+    }
+  })();
+
+  const handleUpdateClick = () => {
+    if (isBusyUpdate) return;
+    if (updater.status === 'available') {
+      playSwitchSound(settings.soundEnabled, true);
+      void updater.installNow();
+    } else {
+      playClickSound(settings.soundEnabled);
+      void updater.checkNow();
+    }
+  };
 
   return (
     <div className="panel-body">
@@ -141,6 +179,7 @@ export function SettingsPanel({
         >
           <Settings2 size={13} strokeWidth={2} aria-hidden="true" />
           <span>{s.tabSystem}</span>
+          {updater.hasUpdate && <span className="panel-tabs__dot" aria-hidden="true" />}
         </button>
       </div>
 
@@ -298,6 +337,63 @@ export function SettingsPanel({
               onChange={(scale) => onChange({ scale })}
             />
           </Field>
+
+          <div
+            className={`update-card is-${updater.status}`}
+            style={{ '--update-progress': progressRatio } as CSSProperties}
+          >
+            <div className="update-card__info">
+              <div className="update-card__head">
+                <span className="update-card__title">{s.updateTitle}</span>
+                <span className="update-card__ver">v{updater.currentVersion}</span>
+              </div>
+              <div className={`update-card__status is-${updater.status}`} aria-live="polite">
+                <span>{updateSubtext}</span>
+                {updater.status === 'error' && (
+                  <button
+                    type="button"
+                    className="update-card__manual"
+                    onClick={() => {
+                      playClickSound(settings.soundEnabled);
+                      void openReleasesPage();
+                    }}
+                  >
+                    {s.updateManualDownload}
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              className={`update-btn ${updater.hasUpdate ? 'update-btn--accent' : ''} ${isBusyUpdate ? 'is-busy' : ''}`}
+              disabled={isBusyUpdate}
+              onClick={handleUpdateClick}
+            >
+              {isBusyUpdate ? (
+                <Loader2 size={13} strokeWidth={2.3} className="update-btn__spin" aria-hidden="true" />
+              ) : updater.status === 'up-to-date' ? (
+                <Check size={13} strokeWidth={2.4} aria-hidden="true" />
+              ) : (
+                <RefreshCw size={12.5} strokeWidth={2.1} aria-hidden="true" />
+              )}
+              <span>
+                {updater.status === 'downloading'
+                  ? s.updateDownloading
+                  : updater.status === 'installing'
+                    ? s.updateInstalling
+                    : updater.status === 'checking'
+                      ? s.updateChecking
+                      : updater.status === 'available'
+                        ? s.updateDownload
+                        : updater.status === 'error'
+                          ? s.updateRetry
+                          : s.updateCheck}
+              </span>
+            </button>
+
+            {showProgressBar && <span className="update-card__bar" aria-hidden="true" />}
+          </div>
 
           {isDesktopWindow && (
             <button type="button" className="exit-app-btn" onClick={onExitApp}>

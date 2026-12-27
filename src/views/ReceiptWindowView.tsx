@@ -37,6 +37,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
   const desktop = isTauriRuntime();
   const receipt = state.receipts.find((item) => item.id === receiptId && !item.archived) ?? null;
   const [isFresh] = useState(() => (receipt ? Date.now() - receipt.createdAt < FRESH_WINDOW_MS : false));
+  const [menuOpen, setMenuOpen] = useState(false);
 
   // 首次按内容定好尺寸后再显示窗口，避免出现一帧错误尺寸的闪烁
   const handleSized = useCallback(() => {
@@ -45,7 +46,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
     void showCurrentWindow().then(() => announceReceiptWindowReady(receiptId));
   }, [receiptId]);
 
-  useAutoWindowSize(rootRef, desktop && receipt !== null, handleSized);
+  useAutoWindowSize(rootRef, desktop && receipt !== null, handleSized, menuOpen);
 
   const pinned = receipt?.pinned ?? false;
   useEffect(() => {
@@ -113,7 +114,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
   return (
     <div
       ref={rootRef}
-      className={`window-root window-root--receipt ${isFresh ? 'is-fresh' : ''}`}
+      className={`window-root window-root--receipt ${isFresh ? 'is-fresh' : ''} ${menuOpen ? 'has-context-menu' : ''}`}
       style={{ '--tilt': `${receipt.tilt}deg` } as CSSProperties}
       onPointerDown={drag.onPointerDown}
       onPointerMove={drag.onPointerMove}
@@ -131,6 +132,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
         onArchive={() => void actions.archiveReceipt(receipt.id)}
         onDelete={() => void actions.deleteReceipt(receipt.id)}
         onSave={(patch) => void actions.updateReceipt(receipt.id, patch)}
+        onContextMenuOpenChange={setMenuOpen}
       />
     </div>
   );

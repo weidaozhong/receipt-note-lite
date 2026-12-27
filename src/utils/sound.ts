@@ -240,15 +240,15 @@ export function playRestoreSound(enabled: boolean): void {
 
 /**
  * 播放热敏打印机步进电机逐行出纸音效
- * NOTE: 18 步 × 55ms ≈ 1s，将 Kenney CC0 机械步进声与实录纸张滑出底噪叠加，与出纸动画 steps(18) 严密对齐
+ * NOTE: 12 步 × 52ms ≈ 625ms，与顺滑 680ms GPU 出纸动画节拍精准呼应
  */
 export function playPrintFeedSound(enabled: boolean): void {
   if (!enabled) return;
   const ctx = getAudioContext();
   if (!ctx) return;
 
-  const stepCount = 18;
-  const stepInterval = 0.055;
+  const stepCount = 12;
+  const stepInterval = 0.052;
   const feedTick = decodedBuffers.get('feedTick');
   const paperBed = decodedBuffers.get('paperRestore');
 

@@ -117,8 +117,9 @@ export function ReceiptPaper({ receipt, onToggleLine, bodyOverride, overlay, cla
             <div className="receipt__summary">
               <span>ITEMS {String(contentLines.length).padStart(2, '0')}</span>
               {receipt.format === 'checklist' ? (
-                <span>
+                <span className={contentLines.length > 0 && doneCount === contentLines.length ? 'receipt__done-all' : undefined}>
                   DONE {String(doneCount).padStart(2, '0')}/{String(contentLines.length).padStart(2, '0')}
+                  {contentLines.length > 0 && doneCount === contentLines.length ? ' ✓' : ''}
                 </span>
               ) : (
                 <span>* KEEP NEARBY *</span>

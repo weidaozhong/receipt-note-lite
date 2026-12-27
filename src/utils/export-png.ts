@@ -7,6 +7,35 @@ import {
   getLinePrefix,
   parseReceiptLines,
 } from './format';
+import { isTauriRuntime, savePngWithNativeDialog } from './tauri-bridge';
+
+interface SaveFilePickerWritable {
+  write: (data: Blob) => Promise<void>;
+  close: () => Promise<void>;
+}
+
+interface SaveFilePickerHandle {
+  createWritable: () => Promise<SaveFilePickerWritable>;
+}
+
+interface WindowWithFilePicker extends Window {
+  showSaveFilePicker?: (options: {
+    suggestedName: string;
+    types: { description: string; accept: Record<string, string[]> }[];
+  }) => Promise<SaveFilePickerHandle>;
+}
+
+function buildDefaultPngFileName(receipt: ReceiptItem): string {
+  const serial = String(receipt.serialNumber).padStart(4, '0');
+  const rawTitle = receipt.title.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '-').slice(0, 28);
+  return rawTitle ? `${rawTitle}-${serial}.png` : `receipt-${serial}.png`;
+}
+
+function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob | null> {
+  return new Promise((resolve) => {
+    canvas.toBlob((blob) => resolve(blob), 'image/png');
+  });
+}
 
 /**
  * 按最大宽度将中英文混合文本拆分为多行，确保导出图片与屏幕折行一致
@@ -148,10 +177,10 @@ function drawAccent(ctx: CanvasRenderingContext2D, receipt: ReceiptItem, px: num
 }
 
 /**
- * 零依赖将单张热敏小票导出为 2× 高清透明底 PNG 图片
- * NOTE: 纯 Canvas 绘制，不引入 html2canvas 等重型依赖，保证安装包体积不受影响
+ * 零依赖将单张热敏小票导出为 2× 高清透明底 PNG 图片，并弹出系统「另存为」选择保存位置
+ * NOTE: 桌面端调用 Windows 原生保存对话框，浏览器端优先调用 File System Access API，用户取消返回 false
  */
-export function exportReceiptAsPng(receipt: ReceiptItem): void {
+export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean> {
   const paper = PAPER_THEMES[receipt.paperColor] ?? PAPER_THEMES.thermal;
   const paperWidth = RECEIPT_WIDTH_PX[receipt.width] ?? 256;
   const fontSize = TEXT_SIZE_PX[receipt.textSize] ?? 13.5;
@@ -170,7 +199,7 @@ export function exportReceiptAsPng(receipt: ReceiptItem): void {
   // 先用离屏上下文测量准确高度，避免底部留白或截断
   const measureCanvas = document.createElement('canvas');
   const mctx = measureCanvas.getContext('2d');
-  if (!mctx) return;
+  if (!mctx) return false;
 
   mctx.font = titleFont;
   const wrappedTitle = receipt.title.trim() ? wrapText(mctx, receipt.title.trim(), innerW) : [];
@@ -212,7 +241,7 @@ export function exportReceiptAsPng(receipt: ReceiptItem): void {
   canvas.height = Math.ceil(canvasH * dpr);
 
   const ctx = canvas.getContext('2d');
-  if (!ctx) return;
+  if (!ctx) return false;
   ctx.scale(dpr, dpr);
 
   // 柔和阴影 + 锯齿热敏纸底
@@ -369,8 +398,41 @@ export function exportReceiptAsPng(receipt: ReceiptItem): void {
   // 胶带 / 贴纸放在纸面最上层
   drawAccent(ctx, receipt, px, py, paperWidth);
 
+  const fileName = buildDefaultPngFileName(receipt);
+  const blob = await canvasToPngBlob(canvas);
+  if (!blob) return false;
+
+  // 1. Tauri Windows 桌面端：调用原生系统「另存为」对话框
+  if (isTauriRuntime()) {
+    const buffer = await blob.arrayBuffer();
+    return savePngWithNativeDialog(fileName, new Uint8Array(buffer));
+  }
+
+  // 2. 现代浏览器预览端：优先调用 showSaveFilePicker 弹出系统保存位置选择窗
+  const pickerWin = window as WindowWithFilePicker;
+  if (typeof pickerWin.showSaveFilePicker === 'function') {
+    try {
+      const handle = await pickerWin.showSaveFilePicker({
+        suggestedName: fileName,
+        types: [{ description: 'PNG 图片', accept: { 'image/png': ['.png'] } }],
+      });
+      const writable = await handle.createWritable();
+      await writable.write(blob);
+      await writable.close();
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return false;
+      }
+      // 权限或跨域沙盒受限时回退到浏览器默认下载
+    }
+  }
+
+  const objectUrl = URL.createObjectURL(blob);
   const link = document.createElement('a');
-  link.download = `receipt-${String(receipt.serialNumber).padStart(4, '0')}.png`;
-  link.href = canvas.toDataURL('image/png');
+  link.download = fileName;
+  link.href = objectUrl;
   link.click();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1500);
+  return true;
 }

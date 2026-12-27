@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Undo2 } from 'lucide-react';
+import { Printer as PrinterIcon, Undo2 } from 'lucide-react';
 import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { emitLoadDraft } from '../utils/tauri-bridge';
-import { playPaperShuffleSound, playRestoreSound } from '../utils/sound';
+import { playPanelSound, playPaperShuffleSound, playRestoreSound } from '../utils/sound';
+import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
 import { PrinterStage } from '../components/PrinterStage';
 import { DeskReceipt } from '../components/DeskReceipt';
 
@@ -23,10 +24,28 @@ const TEAR_DROP_PX = 14;
 export function DeskView({ state, actions, t }: DeskViewProps) {
   const active = state.receipts.filter((item) => !item.archived);
   const stacked = state.settings.stackedMode;
+  const [printerHidden, setPrinterHidden] = useState(false);
   const [undoItem, setUndoItem] = useState<{ kind: 'archive' | 'delete'; receipt: ReceiptItem } | null>(null);
   const undoTimerRef = useRef<number>(0);
 
   useEffect(() => () => window.clearTimeout(undoTimerRef.current), []);
+
+  // 浏览器预览下也支持按呼出快捷键（默认 Ctrl+Space）切换打印机显隐
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target as HTMLElement | null;
+      if (target?.closest('[data-shortcut-recorder]')) return;
+      if (matchesShortcut(event, state.settings.shortcuts.togglePrinter)) {
+        event.preventDefault();
+        setPrinterHidden((prev) => {
+          playPanelSound(state.settings.soundEnabled, prev);
+          return !prev;
+        });
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [state.settings.shortcuts.togglePrinter, state.settings.soundEnabled]);
 
   const scheduleUndo = useCallback((kind: 'archive' | 'delete', receipt: ReceiptItem) => {
     setUndoItem({ kind, receipt });
@@ -80,19 +99,36 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
 
   return (
     <main className="desk">
-      <div className="desk__printer">
-        <PrinterStage
-          state={state}
-          actions={actions}
-          t={t}
-          isDesktopWindow={false}
-          onTearOff={handleTearOff}
-          onToggleStack={toggleStack}
-          onMinimize={() => undefined}
-          onCloseWindow={() => undefined}
-          onExitApp={() => undefined}
-        />
-      </div>
+      {!printerHidden ? (
+        <div className="desk__printer">
+          <PrinterStage
+            state={state}
+            actions={actions}
+            t={t}
+            isDesktopWindow={false}
+            onTearOff={handleTearOff}
+            onToggleStack={toggleStack}
+            onMinimize={() => setPrinterHidden(true)}
+            onCloseWindow={() => setPrinterHidden(true)}
+            onExitApp={() => setPrinterHidden(true)}
+          />
+        </div>
+      ) : (
+        <button
+          type="button"
+          className="desk__reopen-btn"
+          onClick={() => {
+            playPanelSound(state.settings.soundEnabled, true);
+            setPrinterHidden(false);
+          }}
+        >
+          <PrinterIcon size={14} strokeWidth={2.1} aria-hidden="true" />
+          <span>{t.reopenPrinter}</span>
+          {state.settings.shortcuts.togglePrinter && (
+            <kbd>{formatShortcutDisplay(state.settings.shortcuts.togglePrinter)}</kbd>
+          )}
+        </button>
+      )}
 
       {active.map((receipt) => (
         <DeskReceipt

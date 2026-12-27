@@ -32,7 +32,7 @@ const STAGE_PADDING = 22;
 export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const desktop = isTauriRuntime();
-  useAutoWindowSize(rootRef, desktop);
+  useAutoWindowSize(rootRef, desktop, undefined, state.settings.scale);
 
   const active = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
   const activeSignature = active.map((item) => item.id).join('|');
@@ -60,8 +60,14 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
   const handleTearOff = useCallback(
     async (receipt: ReceiptItem, rect: DOMRect) => {
       const bounds = await getCurrentWindowBounds();
-      const x = (bounds?.x ?? 0) + rect.left - RECEIPT_WINDOW_PADDING;
-      const y = (bounds?.y ?? 0) + rect.top - RECEIPT_WINDOW_PADDING;
+      let x = (bounds?.x ?? 0) + rect.left - RECEIPT_WINDOW_PADDING;
+      let y = (bounds?.y ?? 0) + rect.top - RECEIPT_WINDOW_PADDING;
+      // 连续打印多张小票时自动错位展开，避免严丝合缝叠在同一点让用户以为前几张丢了
+      const nearbyCount = activeRef.current.filter((item) => Math.hypot(item.x - x, item.y - y) < 48).length;
+      if (nearbyCount > 0) {
+        x += nearbyCount * 22;
+        y += nearbyCount * 16;
+      }
       const ready = waitForReceiptWindowReady(receipt.id, HANDOFF_TIMEOUT_MS);
       await actions.addReceipt({ ...receipt, x, y });
       await ready;
