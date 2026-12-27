@@ -2,7 +2,7 @@
   <img src="./assets/readme/hero.svg" width="100%" alt="Receipt Note Lite：一款轻量的 Windows 桌面热敏小票便签工具，支持打印出纸、沿切刀撕下、独立透明悬浮窗与图文清单">
 </p>
 
-> 本项目以 Receipt Note 的视觉为基础重新制作，Windows 安装包从约 142 MB 缩小到约 2.2 MB，并增加了更多方便使用的功能。
+> 本项目以 <a href="https://github.com/00-fish/receipt-note-downloads" target="_blank" rel="noopener noreferrer">Receipt Note</a> 的视觉为基础重新制作，Windows 安装包从约 142 MB 缩小到约 2.2 MB，并增加了更多方便使用的功能。
 
 ## 界面一览
 
