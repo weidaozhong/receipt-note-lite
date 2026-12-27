@@ -320,26 +320,6 @@ export function Printer(props: PrinterProps) {
         ? `${t.hideToTray}（${formatShortcutDisplay(settings.shortcuts.togglePrinter)}）`
         : t.hideToTray;
 
-  const shellStyle = {
-    '--shell': theme.shell,
-    '--shell-light': theme.shellLight,
-    '--shell-dark': theme.shellDark,
-    '--bezel': theme.bezel,
-    '--accent': theme.accentButton,
-    '--accent-hover': theme.accentButtonHover,
-    '--shell-text': theme.text,
-    '--shell-subtext': theme.subtext,
-    '--led': theme.led,
-    '--well-bg': paper.bg,
-    '--well-ink': paper.ink,
-    '--well-muted': paper.inkMuted,
-    '--well-divider': paper.divider,
-    '--well-font': FONT_FAMILY_CSS[settings.fontFamily] ?? FONT_FAMILY_CSS.mono,
-    '--well-size': `${TEXT_SIZE_PX[settings.textSize] ?? 15.5}px`,
-    '--well-sheet-width': WELL_WIDTH_RATIO[settings.receiptWidth] ?? '91%',
-    ...(customEditorHeight !== null ? { '--open-pane-h': `${Math.max(226, customEditorHeight + OPEN_PANE_OFFSET)}px` } : {}),
-  } as CSSProperties;
-
   const ledState = phase === 'feeding' ? 'is-busy' : phase === 'ready' ? 'is-ready' : '';
 
   const sortedActive = useMemo(() => [...activeReceipts].sort((a, b) => b.updatedAt - a.updatedAt), [activeReceipts]);
@@ -377,6 +357,50 @@ export function Printer(props: PrinterProps) {
     [normalizedQuery, sortedArchived],
   );
   const showOpenSearch = totalCount >= 4 || normalizedQuery.length > 0;
+
+  // 根据「打开」页签实际可见条目数自动适配窗口高度，按整行步进对齐（不切半行），用户手动拖拽仍可随时覆盖
+  const autoOpenPaneHeight = useMemo(() => {
+    if (totalCount === 0) return 210;
+    const visibleCount = filteredActive.length + filteredArchived.length;
+    if (visibleCount === 0) return 210;
+    const groupCount = (filteredActive.length > 0 ? 1 : 0) + (filteredArchived.length > 0 ? 1 : 0);
+    const effectiveZoom = Math.max(0.5, settings.scale * 0.9);
+    const availH = typeof window !== 'undefined' ? window.screen?.availHeight || window.innerHeight || 900 : 900;
+    const chromeH =
+      18 +
+      (showOpenSearch ? 35 : 0) +
+      groupCount * 24 +
+      (groupCount > 1 ? 10 : 0) +
+      (pendingDelete ? 46 : 0);
+    const rowStep = 50;
+    const maxAllowed = Math.max(360, Math.min(640, Math.round((availH * 0.72) / effectiveZoom)));
+    const maxFitRows = Math.max(5, Math.floor((maxAllowed - chromeH) / rowStep));
+    const shownRows = Math.min(visibleCount, maxFitRows);
+    return Math.max(210, chromeH + shownRows * rowStep + 4);
+  }, [filteredActive.length, filteredArchived.length, pendingDelete, settings.scale, showOpenSearch, totalCount]);
+
+  const resolvedOpenPaneHeight =
+    customEditorHeight !== null ? Math.max(226, customEditorHeight + OPEN_PANE_OFFSET) : autoOpenPaneHeight;
+
+  const shellStyle = {
+    '--shell': theme.shell,
+    '--shell-light': theme.shellLight,
+    '--shell-dark': theme.shellDark,
+    '--bezel': theme.bezel,
+    '--accent': theme.accentButton,
+    '--accent-hover': theme.accentButtonHover,
+    '--shell-text': theme.text,
+    '--shell-subtext': theme.subtext,
+    '--led': theme.led,
+    '--well-bg': paper.bg,
+    '--well-ink': paper.ink,
+    '--well-muted': paper.inkMuted,
+    '--well-divider': paper.divider,
+    '--well-font': FONT_FAMILY_CSS[settings.fontFamily] ?? FONT_FAMILY_CSS.mono,
+    '--well-size': `${TEXT_SIZE_PX[settings.textSize] ?? 15.5}px`,
+    '--well-sheet-width': WELL_WIDTH_RATIO[settings.receiptWidth] ?? '91%',
+    '--open-pane-h': `${resolvedOpenPaneHeight}px`,
+  } as CSSProperties;
 
   const handleToggleArchivePinClick = async (id: string) => {
     const result = await props.onToggleArchivePin(id);
