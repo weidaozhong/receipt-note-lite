@@ -23,6 +23,7 @@ export interface ReceiptStoreActions {
   archiveReceipt: (id: string) => Promise<void>;
   restoreReceipt: (id: string) => Promise<void>;
   toggleArchivePin: (id: string) => Promise<'pinned' | 'unpinned' | 'limit'>;
+  reorderReceipts: (scope: 'active' | 'archived', orderedIds: string[]) => Promise<void>;
   restoreDeletedReceipt: (receipt: ReceiptItem) => Promise<void>;
   deleteReceipt: (id: string) => Promise<void>;
   clearArchived: () => Promise<void>;
@@ -90,14 +91,25 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
   const actions = useMemo<ReceiptStoreActions>(
     () => ({
       addReceipt: (receipt) =>
-        commit((prev) => ({
-          ...prev,
-          nextSerial: prev.nextSerial + 1,
-          receipts: [
-            ...prev.receipts,
-            { ...receipt, serialNumber: prev.nextSerial, zIndex: getTopZIndex(prev.receipts) + 1 },
-          ],
-        })),
+        commit((prev) => {
+          const activeOrders = prev.receipts
+            .filter((item) => !item.archived && typeof item.activeOrder === 'number')
+            .map((item) => item.activeOrder!);
+          const nextActiveOrder = activeOrders.length > 0 ? Math.min(...activeOrders) - 1 : undefined;
+          return {
+            ...prev,
+            nextSerial: prev.nextSerial + 1,
+            receipts: [
+              ...prev.receipts,
+              {
+                ...receipt,
+                serialNumber: prev.nextSerial,
+                zIndex: getTopZIndex(prev.receipts) + 1,
+                activeOrder: nextActiveOrder,
+              },
+            ],
+          };
+        }),
 
       updateReceipt: (id, patch) => commit((prev) => patchReceipt(prev, id, { ...patch, updatedAt: Date.now() })),
 
@@ -118,16 +130,32 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
         commit((prev) => {
           const target = prev.receipts.find((item) => item.id === id);
           if (!target) return prev;
-          // 保留归档置顶记忆：从归档点开查看后再重新归档时，自动维持置顶（不超过 3 条上限）
+          // 保留归档置顶与排序记忆：从归档点开查看后再重新归档时，自动回到原分组原位置
           const otherPinnedCount = prev.receipts.filter(
             (item) => item.id !== id && item.archived && item.archivePinned,
           ).length;
           const keepArchivePin = Boolean(target.archivePinned) && otherPinnedCount < 3;
+          let nextArchiveOrder = target.archiveOrder;
+          if (typeof nextArchiveOrder !== 'number') {
+            const peerOrders = prev.receipts
+              .filter(
+                (item) =>
+                  item.id !== id &&
+                  item.archived &&
+                  Boolean(item.archivePinned) === keepArchivePin &&
+                  typeof item.archiveOrder === 'number',
+              )
+              .map((item) => item.archiveOrder!);
+            if (peerOrders.length > 0) {
+              nextArchiveOrder = Math.min(...peerOrders) - 1;
+            }
+          }
           return patchReceipt(prev, id, {
             archived: true,
             pinned: false,
             archivePinned: keepArchivePin,
             archivePinnedAt: keepArchivePin ? target.archivePinnedAt ?? Date.now() : undefined,
+            archiveOrder: nextArchiveOrder,
           });
         }),
 
@@ -146,7 +174,18 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
           if (!target) return prev;
           if (target.archivePinned) {
             outcome = 'unpinned';
-            return patchReceipt(prev, id, { archivePinned: false, archivePinnedAt: undefined });
+            const unpinnedOrders = prev.receipts
+              .filter(
+                (item) =>
+                  item.id !== id && item.archived && !item.archivePinned && typeof item.archiveOrder === 'number',
+              )
+              .map((item) => item.archiveOrder!);
+            const nextOrder = unpinnedOrders.length > 0 ? Math.min(...unpinnedOrders) - 1 : undefined;
+            return patchReceipt(prev, id, {
+              archivePinned: false,
+              archivePinnedAt: undefined,
+              archiveOrder: nextOrder,
+            });
           }
           const pinnedCount = prev.receipts.filter((item) => item.archived && item.archivePinned).length;
           if (pinnedCount >= 3) {
@@ -154,10 +193,34 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
             return prev;
           }
           outcome = 'pinned';
-          return patchReceipt(prev, id, { archivePinned: true, archivePinnedAt: Date.now() });
+          const pinnedOrders = prev.receipts
+            .filter(
+              (item) => item.id !== id && item.archived && item.archivePinned && typeof item.archiveOrder === 'number',
+            )
+            .map((item) => item.archiveOrder!);
+          const nextOrder = pinnedOrders.length > 0 ? Math.min(...pinnedOrders) - 1 : undefined;
+          return patchReceipt(prev, id, {
+            archivePinned: true,
+            archivePinnedAt: Date.now(),
+            archiveOrder: nextOrder,
+          });
         });
         return outcome;
       },
+
+      reorderReceipts: (scope, orderedIds) =>
+        commit((prev) => {
+          const orderMap = new Map(orderedIds.map((id, index) => [id, index]));
+          if (orderMap.size === 0) return prev;
+          const receipts = prev.receipts.map((item) => {
+            const nextOrder = orderMap.get(item.id);
+            if (nextOrder === undefined) return item;
+            return scope === 'archived'
+              ? { ...item, archiveOrder: nextOrder }
+              : { ...item, activeOrder: nextOrder };
+          });
+          return { ...prev, receipts };
+        }),
 
       restoreDeletedReceipt: (receipt) =>
         commit((prev) => {

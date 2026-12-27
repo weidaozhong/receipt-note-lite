@@ -101,6 +101,10 @@ export interface ReceiptItem {
   archivePinned?: boolean;
   /** 归档置顶时间戳，用于排序 */
   archivePinnedAt?: number;
+  /** 已归档组内的自定义拖拽排序索引（越小越靠前） */
+  archiveOrder?: number;
+  /** 桌面中组内的自定义拖拽排序索引（越小越靠前） */
+  activeOrder?: number;
   /** 桌面位置 X 坐标 */
   x: number;
   /** 桌面位置 Y 坐标 */

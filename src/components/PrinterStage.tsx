@@ -624,6 +624,11 @@ export function PrinterStage({
             else playClickSound(sound);
             return result;
           }}
+          onReorderTick={() => playClickSound(sound)}
+          onReorderReceipts={(scope, orderedIds) => {
+            playPaperShuffleSound(sound, true);
+            void actions.reorderReceipts(scope, orderedIds);
+          }}
           onDeleteReceipt={(id) => {
             playArchiveSound(sound);
             void actions.deleteReceipt(id);

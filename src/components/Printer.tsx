@@ -14,6 +14,7 @@ import {
   Archive,
   ArchiveRestore,
   CornerUpLeft,
+  GripVertical,
   Image as ImageIcon,
   ImagePlus,
   Layers,
@@ -43,6 +44,7 @@ import {
 } from '../utils/format';
 import { MAX_RECEIPT_IMAGES } from '../utils/image-attach';
 import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
+import { useListReorder } from '../hooks/use-list-reorder';
 import { FormatPicker } from './FormatPicker';
 import { CutterBar } from './CutterBar';
 import { AccentOptionIcon, ReceiptAccent } from './ReceiptAccent';
@@ -91,6 +93,8 @@ interface PrinterProps {
   onArchiveReceipt: (id: string) => void;
   onRestoreReceipt: (id: string) => void;
   onToggleArchivePin: (id: string) => Promise<'pinned' | 'unpinned' | 'limit'>;
+  onReorderReceipts: (scope: 'active' | 'archived', orderedIds: string[]) => void;
+  onReorderTick?: () => void;
   onDeleteReceipt: (id: string) => void;
   onClearArchived: () => void;
   onBrandPointerDown: (event: ReactPointerEvent<HTMLElement>) => void;
@@ -145,6 +149,7 @@ export function Printer(props: PrinterProps) {
   const bayRef = useRef<HTMLDivElement | null>(null);
   const editorRowRef = useRef<HTMLDivElement | null>(null);
   const openPaneRef = useRef<HTMLDivElement | null>(null);
+  const openScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const pinLimitTimerRef = useRef<number>(0);
   const resizeDragRef = useRef<{
@@ -322,12 +327,26 @@ export function Printer(props: PrinterProps) {
 
   const ledState = phase === 'feeding' ? 'is-busy' : phase === 'ready' ? 'is-ready' : '';
 
-  const sortedActive = useMemo(() => [...activeReceipts].sort((a, b) => b.updatedAt - a.updatedAt), [activeReceipts]);
+  const sortedActive = useMemo(
+    () =>
+      [...activeReceipts].sort((a, b) => {
+        const aHas = typeof a.activeOrder === 'number';
+        const bHas = typeof b.activeOrder === 'number';
+        if (aHas && bHas && a.activeOrder !== b.activeOrder) return a.activeOrder! - b.activeOrder!;
+        if (aHas !== bHas) return aHas ? 1 : -1;
+        return b.updatedAt - a.updatedAt;
+      }),
+    [activeReceipts],
+  );
   const sortedArchived = useMemo(
     () =>
       [...archivedReceipts].sort((a, b) => {
         const pinDiff = (b.archivePinned ? 1 : 0) - (a.archivePinned ? 1 : 0);
         if (pinDiff !== 0) return pinDiff;
+        const aHas = typeof a.archiveOrder === 'number';
+        const bHas = typeof b.archiveOrder === 'number';
+        if (aHas && bHas && a.archiveOrder !== b.archiveOrder) return a.archiveOrder! - b.archiveOrder!;
+        if (aHas !== bHas) return aHas ? 1 : -1;
         if (a.archivePinned && b.archivePinned) {
           return (b.archivePinnedAt ?? 0) - (a.archivePinnedAt ?? 0);
         }
@@ -336,6 +355,7 @@ export function Printer(props: PrinterProps) {
     [archivedReceipts],
   );
   const normalizedQuery = openQuery.trim().toLowerCase();
+  const canReorder = !normalizedQuery;
   const filteredActive = useMemo(
     () =>
       normalizedQuery
@@ -356,6 +376,23 @@ export function Printer(props: PrinterProps) {
         : sortedArchived,
     [normalizedQuery, sortedArchived],
   );
+  const activeIds = useMemo(() => filteredActive.map((item) => item.id), [filteredActive]);
+  const pinnedArchivedIds = useMemo(
+    () => filteredArchived.filter((item) => item.archivePinned).map((item) => item.id),
+    [filteredArchived],
+  );
+  const unpinnedArchivedIds = useMemo(
+    () => filteredArchived.filter((item) => !item.archivePinned).map((item) => item.id),
+    [filteredArchived],
+  );
+  const reorder = useListReorder({
+    enabled: canReorder,
+    scrollContainerRef: openScrollRef,
+    onStepChange: props.onReorderTick,
+    onCommit: (group, orderedIds) => {
+      props.onReorderReceipts(group === 'active' ? 'active' : 'archived', orderedIds);
+    },
+  });
   const showOpenSearch = totalCount >= 4 || normalizedQuery.length > 0;
 
   // 根据「打开」页签实际可见条目数自动适配窗口高度，按整行步进对齐（不切半行），用户手动拖拽仍可随时覆盖
@@ -730,26 +767,45 @@ export function Printer(props: PrinterProps) {
                     <p>{t.openNoMatch}</p>
                   </div>
                 ) : (
-                  <div className="open-scroll">
+                  <div ref={openScrollRef} className="open-scroll">
                     {filteredActive.length > 0 && (
                       <div className="open-group">
                         <div className="open-group__head">
                           <span>{t.openActiveGroup}</span>
                           <span>{filteredActive.length}</span>
                         </div>
-                        <ul className="open-list">
-                          {filteredActive.map((item) => {
+                        <ul
+                          className={`open-list ${reorder.activeReorder?.group === 'active' ? 'is-reordering' : ''}`}
+                          data-no-drag=""
+                        >
+                          {filteredActive.map((item, idx) => {
                             const firstLine = parseReceiptLines(item.content, item.format).find((l) => l.text.trim())?.text ?? '';
                             const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
                             const hasAccent = item.accent !== 'none';
                             const imgCount = item.images?.length ?? 0;
+                            const isDraggable = canReorder && activeIds.length > 1;
+                            const isDragging = reorder.activeReorder?.draggingId === item.id;
                             return (
-                              <li key={item.id} className="open-item">
+                              <li
+                                key={item.id}
+                                data-reorder-group="active"
+                                className={`open-item ${isDraggable ? 'is-draggable' : ''} ${isDragging ? 'is-dragging' : ''}`}
+                                style={reorder.getItemStyle('active', item.id, idx)}
+                                onPointerDown={reorder.startItemPointerDown('active', item.id, activeIds)}
+                              >
+                                {isDraggable && (
+                                  <span className="open-item__grip" title={t.dragReorderHint} aria-hidden="true">
+                                    <GripVertical size={12} strokeWidth={2} />
+                                  </span>
+                                )}
                                 <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
                                 <button
                                   type="button"
                                   className="open-item__body"
-                                  onClick={() => props.onFocusReceipt(item.id)}
+                                  onClick={() => {
+                                    if (reorder.shouldSuppressClick()) return;
+                                    props.onFocusReceipt(item.id);
+                                  }}
                                   title={t.focusNote}
                                 >
                                   <div className="open-item__title-row">
@@ -834,27 +890,58 @@ export function Printer(props: PrinterProps) {
                             </button>
                           )}
                         </div>
-                        <ul className="open-list">
+                        <ul
+                          className={`open-list ${
+                            reorder.activeReorder?.group === 'archived-pinned' ||
+                            reorder.activeReorder?.group === 'archived-unpinned'
+                              ? 'is-reordering'
+                              : ''
+                          }`}
+                          data-no-drag=""
+                        >
                           {filteredArchived.map((item) => {
                             const firstLine = parseReceiptLines(item.content, item.format).find((l) => l.text.trim())?.text ?? '';
                             const itemPaper = PAPER_THEMES[item.paperColor] ?? PAPER_THEMES.thermal;
                             const confirming = pendingDelete?.kind === 'single' && pendingDelete.id === item.id;
                             const hasAccent = item.accent !== 'none';
                             const imgCount = item.images?.length ?? 0;
+                            const group = item.archivePinned ? 'archived-pinned' : 'archived-unpinned';
+                            const groupIds = item.archivePinned ? pinnedArchivedIds : unpinnedArchivedIds;
+                            const indexInGroup = groupIds.indexOf(item.id);
+                            const isDraggable = canReorder && groupIds.length > 1;
+                            const isDragging = reorder.activeReorder?.draggingId === item.id;
+                            const isPinBoundary =
+                              Boolean(item.archivePinned) &&
+                              unpinnedArchivedIds.length > 0 &&
+                              indexInGroup === pinnedArchivedIds.length - 1;
                             return (
                               <li
                                 key={item.id}
-                                className={`open-item ${item.archivePinned ? 'is-archive-pinned' : ''}`}
+                                data-reorder-group={group}
+                                className={`open-item ${item.archivePinned ? 'is-archive-pinned' : ''} ${
+                                  isPinBoundary ? 'is-archive-pin-boundary' : ''
+                                } ${isDraggable ? 'is-draggable' : ''} ${isDragging ? 'is-dragging' : ''}`}
+                                style={reorder.getItemStyle(group, item.id, indexInGroup)}
+                                onPointerDown={reorder.startItemPointerDown(group, item.id, groupIds)}
                                 onContextMenu={(event) => {
                                   event.preventDefault();
+                                  if (reorder.shouldSuppressClick()) return;
                                   props.onRestoreReceipt(item.id);
                                 }}
                               >
+                                {isDraggable && (
+                                  <span className="open-item__grip" title={t.dragReorderHint} aria-hidden="true">
+                                    <GripVertical size={12} strokeWidth={2} />
+                                  </span>
+                                )}
                                 <span className="archive-item__paper" style={{ background: itemPaper.bg }} aria-hidden="true" />
                                 <button
                                   type="button"
                                   className="open-item__body"
-                                  onClick={() => props.onRestoreReceipt(item.id)}
+                                  onClick={() => {
+                                    if (reorder.shouldSuppressClick()) return;
+                                    props.onRestoreReceipt(item.id);
+                                  }}
                                   title={t.openArchivedHint}
                                 >
                                   <div className="open-item__title-row">

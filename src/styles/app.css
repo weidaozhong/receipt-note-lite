@@ -1456,6 +1456,8 @@ html[data-mode='printer'] .paper-output--side:active {
 .open-scroll {
   flex: 1;
   overflow-y: auto;
+  margin: 0 -4px;
+  padding: 1px 4px 4px;
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -1504,21 +1506,100 @@ html[data-mode='printer'] .paper-output--side:active {
   gap: 5px;
 }
 
+.open-list.is-reordering {
+  user-select: none;
+  cursor: grabbing;
+}
+
 .open-item {
+  position: relative;
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 6px 6px 6px 9px;
+  gap: 7px;
+  padding: 6px 6px 6px 8px;
   border-radius: 10px;
   background: var(--shell-light);
   box-shadow: 0 1px 2px rgba(40, 30, 20, 0.06);
   transition: box-shadow var(--dur-fast) ease, background var(--dur-fast) ease;
 }
 
+.open-item.is-draggable {
+  touch-action: none;
+}
+
+.open-item__grip {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 10px;
+  margin-left: -2px;
+  margin-right: -2px;
+  color: var(--shell-subtext);
+  opacity: 0.28;
+  cursor: grab;
+  transition: opacity var(--dur-fast) ease, color var(--dur-fast) ease;
+}
+
+.open-item:hover .open-item__grip,
+.open-item.is-dragging .open-item__grip {
+  opacity: 0.78;
+}
+
+.open-list.is-reordering .open-item:not(.is-dragging) {
+  transition: transform 170ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow var(--dur-fast) ease;
+  pointer-events: none;
+}
+
+.open-item.is-dragging {
+  cursor: grabbing;
+  box-shadow:
+    0 10px 22px rgba(34, 24, 16, 0.18),
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+  transition: box-shadow 120ms ease;
+}
+
+.open-item.is-dragging .open-item__grip,
+.open-item.is-dragging .open-item__body {
+  cursor: grabbing;
+}
+
 .open-item.is-archive-pinned {
   box-shadow:
     inset 2.5px 0 0 var(--accent),
     0 1px 3px rgba(40, 30, 20, 0.08);
+}
+
+.open-item.is-archive-pinned.is-dragging {
+  box-shadow:
+    inset 2.5px 0 0 var(--accent),
+    0 10px 22px rgba(34, 24, 16, 0.18),
+    0 0 0 1px color-mix(in srgb, var(--accent) 42%, transparent);
+}
+
+.open-item.is-archive-pin-boundary::after {
+  content: '';
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  bottom: -3px;
+  height: 1px;
+  background: repeating-linear-gradient(
+    to right,
+    color-mix(in srgb, var(--shell-subtext) 28%, transparent) 0 3px,
+    transparent 3px 6px
+  );
+  pointer-events: none;
+}
+
+.open-list.is-reordering .open-item.is-archive-pin-boundary::after {
+  opacity: 0.45;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .open-list.is-reordering .open-item:not(.is-dragging) {
+    transition-duration: 0.01ms;
+  }
 }
 
 .printer--obsidian .open-item {

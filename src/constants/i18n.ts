@@ -28,6 +28,7 @@ export interface I18nStrings {
   pinArchive: string;
   unpinArchive: string;
   archivePinLimit: string;
+  dragReorderHint: string;
   addImage: string;
   removeImage: string;
   moveImageUp: string;
@@ -168,6 +169,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: '置顶归档',
     unpinArchive: '取消置顶',
     archivePinLimit: '最多置顶 3 条',
+    dragReorderHint: '拖动调整顺序',
     addImage: '在光标处插入图片（支持粘贴或拖入，最多 4 张）',
     removeImage: '移除图片',
     moveImageUp: '图片上移',
@@ -348,6 +350,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: '置頂封存',
     unpinArchive: '取消置頂',
     archivePinLimit: '最多置頂 3 條',
+    dragReorderHint: '拖曳調整順序',
     addImage: '在游標處插入圖片（支援貼上或拖曳，最多 4 張）',
     removeImage: '移除圖片',
     moveImageUp: '圖片上移',
@@ -528,6 +531,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: 'Pin archived note',
     unpinArchive: 'Unpin archived note',
     archivePinLimit: 'Up to 3 pinned',
+    dragReorderHint: 'Drag to reorder',
     addImage: 'Insert image at cursor (paste or drop, max 4)',
     removeImage: 'Remove image',
     moveImageUp: 'Move image up',
@@ -708,6 +712,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     pinArchive: 'アーカイブ固定',
     unpinArchive: '固定解除',
     archivePinLimit: '固定は最大 3 件',
+    dragReorderHint: 'ドラッグして並べ替え',
     addImage: 'カーソル位置に画像を挿入（貼付・ドロップ可、最大 4 枚）',
     removeImage: '画像を削除',
     moveImageUp: '画像を上へ',
