@@ -77,18 +77,20 @@ jobs:
 
           $signature = (Get-Content -Raw $sigFile.FullName).Trim()
           $pubDate = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-          $cdnFileName = "Receipt-Note-Lite-$version-x64-setup.exe"
+          # GitHub Release 上传时空格会转为点号（与 tauri-action 资产文件名一致）
+          $releaseAssetName = $setup.Name -replace ' ', '.'
+          $directUrl = "https://github.com/$repo/releases/download/$tag/$releaseAssetName"
 
           $mirrorDir = Join-Path $env:RUNNER_TEMP "release-cdn"
           if (Test-Path $mirrorDir) { Remove-Item -Recurse -Force $mirrorDir }
           New-Item -ItemType Directory -Force -Path $mirrorDir | Out-Null
-          Copy-Item $setup.FullName (Join-Path $mirrorDir $cdnFileName)
 
+          # jsDelivr 仅托管轻巧 JSON 清单（全网/国内直达），安装包分别指向不同海内外加速镜像与官方直连源，客户端自动容灾切换且强制 Ed25519 验签
           $hosts = @{
-            "latest-fastly.json" = "https://fastly.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
-            "latest-cdn.json"    = "https://cdn.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
-            "latest-gcore.json"  = "https://gcore.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
-            "latest-cf.json"     = "https://testingcf.jsdelivr.net/gh/$repo@release-cdn/$cdnFileName"
+            "latest-fastly.json" = "https://gh-proxy.com/$directUrl"
+            "latest-cdn.json"    = "https://ghproxy.net/$directUrl"
+            "latest-gcore.json"  = "https://gh.llkk.cc/$directUrl"
+            "latest-cf.json"     = $directUrl
           }
 
           foreach ($entry in $hosts.GetEnumerator()) {
