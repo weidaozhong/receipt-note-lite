@@ -24,6 +24,10 @@ const STATE_FILE_NAME: &str = "receipt-state.json";
 const RECEIPT_WINDOW_PREFIX: &str = "receipt-";
 const MAIN_WINDOW_LABEL: &str = "main";
 const IMAGE_PREVIEW_LABEL: &str = "image-preview";
+/// 开机自启时传入的静默启动参数，命中时仅驻留系统托盘，不弹出主打印机窗口
+const AUTOSTART_ARG: &str = "--autostart";
+/// 主动执行一键更新后写入的一次性标记：重启后强制显示主窗口，防止沿用开机自启的 --autostart 参数
+const FORCE_SHOW_FLAG_FILE: &str = "show-on-next-launch.flag";
 const LOCAL_IMG_PREFIX: &str = "local-img://";
 const DEFAULT_TOGGLE_PRINTER: &str = "Ctrl+Space";
 const DEFAULT_TOGGLE_ALL_NOTES: &str = "Ctrl+Left";
@@ -55,6 +59,35 @@ fn state_file_path(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
     fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     Ok(dir.join(STATE_FILE_NAME))
+}
+
+fn force_show_flag_path(app: &AppHandle) -> Option<PathBuf> {
+    let dir = app.path().app_data_dir().ok()?;
+    let _ = fs::create_dir_all(&dir);
+    Some(dir.join(FORCE_SHOW_FLAG_FILE))
+}
+
+fn mark_force_show_on_next_launch(app: &AppHandle) {
+    if let Some(path) = force_show_flag_path(app) {
+        let _ = fs::write(path, b"1");
+    }
+}
+
+fn clear_force_show_on_next_launch(app: &AppHandle) {
+    if let Some(path) = force_show_flag_path(app) {
+        let _ = fs::remove_file(path);
+    }
+}
+
+fn consume_force_show_on_next_launch(app: &AppHandle) -> bool {
+    let Some(path) = force_show_flag_path(app) else {
+        return false;
+    };
+    if path.exists() {
+        let _ = fs::remove_file(path);
+        return true;
+    }
+    false
 }
 
 /// 小票 ID 会拼进窗口 label，只允许安全字符，杜绝构造非法 label
@@ -547,6 +580,8 @@ async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
                     );
                 },
                 move || {
+                    // Windows NSIS 静默安装器可能在 download_and_install 返回前接管退出并拉起新版本，提前落盘一次性显示标记
+                    mark_force_show_on_next_launch(&app_for_finish);
                     let _ = app_for_finish.emit(
                         "update-progress",
                         UpdateProgressPayload {
@@ -562,9 +597,11 @@ async fn download_and_install_update(app: AppHandle) -> Result<(), String> {
         {
             Ok(()) => {
                 PREFERRED_UPDATE_ROUTE.store(idx, Ordering::Relaxed);
+                mark_force_show_on_next_launch(&app);
                 app.restart();
             }
             Err(err) => {
+                clear_force_show_on_next_launch(&app);
                 last_err = err.to_string();
             }
         }
@@ -948,13 +985,31 @@ fn center_main_window(app: &AppHandle) {
     }
 }
 
+/// 判断启动参数中是否包含开机静默启动标记
+fn has_autostart_arg<I, S>(args: I) -> bool
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    args.into_iter()
+        .any(|arg| arg.as_ref().trim() == AUTOSTART_ARG)
+}
+
 fn main() {
+    let launched_by_autostart = has_autostart_arg(std::env::args().skip(1));
+
     tauri::Builder::default()
-        // 单实例保护需最先注册：用户再次双击桌面图标时直接唤出已在托盘运行的打印机
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        // 单实例保护需最先注册：用户再次双击桌面图标时直接唤出已在托盘运行的打印机；
+        // 若被系统重复以 --autostart 拉起，则保持静默不弹窗
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !has_autostart_arg(args.iter().skip(1)) {
+                show_main_window(app);
+            }
         }))
-        .plugin(tauri_plugin_autostart::init(MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec![AUTOSTART_ARG]),
+        ))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -995,17 +1050,31 @@ fn main() {
                 }
             }
         })
-        .setup(|app| {
-            // 首次安装启动（尚无配置文件）时默认开启 Windows 开机自启；后续尊重用户开关设置
-            let is_first_launch = state_file_path(app.handle())
-                .map(|path| !path.exists())
-                .unwrap_or(false);
-            if is_first_launch {
-                let _ = app.autolaunch().enable();
+        .setup(move |app| {
+            // 仅发布版管理开机自启注册表，避免本地 tauri dev 覆盖已安装正式版的自启路径：
+            // 首次安装启动时默认开启开机静默自启；老用户升级后若已开启自启，则刷新一次注册表以补齐 --autostart 参数
+            #[cfg(not(debug_assertions))]
+            {
+                let is_first_launch = state_file_path(app.handle())
+                    .map(|path| !path.exists())
+                    .unwrap_or(false);
+                let autolaunch = app.autolaunch();
+                if is_first_launch || autolaunch.is_enabled().unwrap_or(false) {
+                    let _ = autolaunch.enable();
+                }
             }
 
             let (toggle_printer, toggle_all_notes) = read_saved_global_shortcuts(app.handle());
             let _ = apply_global_shortcuts(app.handle(), &toggle_printer, &toggle_all_notes);
+
+            // 手动启动或更新重启时立即显示主打印机窗口；开机自启带 --autostart 时保持隐藏驻留托盘
+            let force_show = consume_force_show_on_next_launch(app.handle());
+            if !launched_by_autostart || force_show {
+                if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+                    let _ = window.show();
+                    let _ = window.set_focus();
+                }
+            }
 
             let show_item = MenuItemBuilder::with_id("show", "显示打印机").build(app)?;
             let center_item = MenuItemBuilder::with_id("center", "重置打印机位置").build(app)?;

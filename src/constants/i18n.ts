@@ -75,6 +75,7 @@ export interface I18nStrings {
   translucentOff: string;
   loadToPrinter: string;
   copyNote: string;
+  copySelection: string;
   copiedNote: string;
   exportPng: string;
   exportedPng: string;
@@ -215,7 +216,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明显示',
     translucentOff: '恢复不透明',
     loadToPrinter: '载入重打',
-    copyNote: '复制内容',
+    copyNote: '复制全文',
+    copySelection: '复制选中内容',
     copiedNote: '已复制',
     exportPng: '导出图片',
     exportedPng: '已导出',
@@ -251,7 +253,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showDateTime: '显示日期与时间',
       showBarcode: '显示底部条形码',
       sound: '打印与互动音效',
-      autostart: '开机自动启动',
+      autostart: '开机静默启动',
       defaultPinNewNote: '新小票默认置顶',
       closeAction: '关闭按钮行为',
       closeToTray: '收起托盘',
@@ -396,7 +398,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明顯示',
     translucentOff: '恢復不透明',
     loadToPrinter: '載入重印',
-    copyNote: '複製內容',
+    copyNote: '複製全文',
+    copySelection: '複製選取內容',
     copiedNote: '已複製',
     exportPng: '匯出圖片',
     exportedPng: '已匯出',
@@ -432,7 +435,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showDateTime: '顯示日期與時間',
       showBarcode: '顯示底部條碼',
       sound: '列印與互動音效',
-      autostart: '開機自動啟動',
+      autostart: '開機靜默啟動',
       defaultPinNewNote: '新小票預設釘選',
       closeAction: '關閉按鈕行為',
       closeToTray: '收起系統匣',
@@ -577,7 +580,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: 'Translucent',
     translucentOff: 'Opaque',
     loadToPrinter: 'Load to printer',
-    copyNote: 'Copy text',
+    copyNote: 'Copy all text',
+    copySelection: 'Copy selection',
     copiedNote: 'Copied',
     exportPng: 'Export PNG',
     exportedPng: 'Exported',
@@ -613,7 +617,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showDateTime: 'Show date & time',
       showBarcode: 'Show bottom barcode',
       sound: 'Interactive & printer sounds',
-      autostart: 'Launch at startup',
+      autostart: 'Start silently at login',
       defaultPinNewNote: 'Pin new notes by default',
       closeAction: 'On close button',
       closeToTray: 'Hide to tray',
@@ -758,7 +762,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明表示',
     translucentOff: '不透明に戻す',
     loadToPrinter: '本体へ読込',
-    copyNote: 'コピー',
+    copyNote: '全文をコピー',
+    copySelection: '選択範囲をコピー',
     copiedNote: 'コピー済み',
     exportPng: 'PNG保存',
     exportedPng: '保存済み',
@@ -794,7 +799,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
       showDateTime: '日時を印字する',
       showBarcode: 'バーコードを印字する',
       sound: '印刷・操作の効果音',
-      autostart: 'ログイン時に自動起動',
+      autostart: 'ログイン時に静かに起動',
       defaultPinNewNote: '新しいメモを常に手前にする',
       closeAction: '閉じるボタンの動作',
       closeToTray: 'トレイ格納',

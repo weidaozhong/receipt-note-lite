@@ -50,6 +50,7 @@ interface ReceiptCardProps {
   receipt: ReceiptItem;
   t: I18nStrings;
   soundEnabled: boolean;
+  allowTextSelect?: boolean;
   className?: string;
   style?: CSSProperties;
   onToggleLine: (blockIndex: number) => void;
@@ -82,6 +83,7 @@ export function ReceiptCard({
   receipt,
   t,
   soundEnabled,
+  allowTextSelect = true,
   className,
   style,
   onToggleLine,
@@ -101,9 +103,10 @@ export function ReceiptCard({
     accent: AccentStyleId;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [hasSelection, setHasSelection] = useState(false);
   const [exported, setExported] = useState(false);
   const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
-  const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  const [contextMenu, setContextMenu] = useState<{ x: number; y: number; selectedText: string } | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
   const copyTimerRef = useRef<number>(0);
   const exportTimerRef = useRef<number>(0);
@@ -111,6 +114,33 @@ export function ReceiptCard({
   const editorRef = useRef<RichReceiptEditorHandle | null>(null);
   const editorFileInputRef = useRef<HTMLInputElement | null>(null);
   const editing = draft !== null;
+  const textSelectable = !editing && allowTextSelect;
+
+  const getCardSelectedText = (): string => {
+    const root = cardWrapRef.current;
+    const selection = window.getSelection();
+    if (!root || !selection || selection.isCollapsed || selection.rangeCount === 0) {
+      return '';
+    }
+    const inCard =
+      (selection.anchorNode && root.contains(selection.anchorNode)) ||
+      (selection.focusNode && root.contains(selection.focusNode));
+    if (!inCard) return '';
+    const text = selection.toString();
+    return text.trim().length > 0 ? text : '';
+  };
+
+  useEffect(() => {
+    if (!textSelectable) {
+      setHasSelection(false);
+      return;
+    }
+    const syncSelection = () => {
+      setHasSelection(getCardSelectedText().length > 0);
+    };
+    document.addEventListener('selectionchange', syncSelection);
+    return () => document.removeEventListener('selectionchange', syncSelection);
+  }, [textSelectable]);
 
   useEffect(
     () => () => {
@@ -248,16 +278,21 @@ export function ReceiptCard({
     onDelete();
   };
 
-  const handleCopy = async () => {
+  const triggerCopiedFeedback = () => {
+    playClickSound(soundEnabled);
+    setCopied(true);
+    window.clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
+  };
+
+  const handleCopy = async (mode: 'smart' | 'all' = 'smart', explicitSelection?: string) => {
     setContextMenu(null);
-    const plain = blocksToPlainText(receipt.title, receiptToBlocks(receipt));
-    if (!plain) return;
+    const selected = mode === 'smart' ? explicitSelection ?? getCardSelectedText() : '';
+    const text = selected || blocksToPlainText(receipt.title, receiptToBlocks(receipt));
+    if (!text) return;
     try {
-      await navigator.clipboard.writeText(plain);
-      playClickSound(soundEnabled);
-      setCopied(true);
-      window.clearTimeout(copyTimerRef.current);
-      copyTimerRef.current = window.setTimeout(() => setCopied(false), 1400);
+      await navigator.clipboard.writeText(text);
+      triggerCopiedFeedback();
     } catch {
       // 剪贴板权限受限时静默忽略
     }
@@ -291,11 +326,12 @@ export function ReceiptCard({
     event.preventDefault();
     event.stopPropagation();
     playClickSound(soundEnabled);
-    const menuW = 166;
-    const menuH = 264;
+    const selectedText = getCardSelectedText();
+    const menuW = 172;
+    const menuH = selectedText ? 298 : 264;
     const x = Math.min(window.innerWidth - menuW - 8, Math.max(8, event.clientX));
     const y = Math.min(window.innerHeight - menuH - 8, Math.max(8, event.clientY));
-    setContextMenu({ x, y });
+    setContextMenu({ x, y, selectedText });
   };
 
   const handleClearCompletedItems = () => {
@@ -349,6 +385,14 @@ export function ReceiptCard({
       return;
     }
 
+    if (event.key === 'Escape' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+      if (getCardSelectedText()) {
+        event.preventDefault();
+        window.getSelection()?.removeAllRanges();
+      }
+      return;
+    }
+
     if (event.key === 'Delete' && !event.ctrlKey && !event.metaKey && !event.altKey) {
       event.preventDefault();
       openDeleteDialog();
@@ -371,10 +415,12 @@ export function ReceiptCard({
     <div className="receipt-toolbar" data-no-drag="">
       <button
         type="button"
-        className={`receipt-toolbar__btn ${copied ? 'is-copied' : ''}`}
-        onClick={() => void handleCopy()}
-        title={copied ? t.copiedNote : t.copyNote}
-        aria-label={copied ? t.copiedNote : t.copyNote}
+        className={`receipt-toolbar__btn ${copied ? 'is-copied' : ''} ${hasSelection && !copied ? 'is-selection-ready' : ''}`}
+        data-keep-selection=""
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={() => void handleCopy('smart')}
+        title={copied ? t.copiedNote : hasSelection ? t.copySelection : t.copyNote}
+        aria-label={copied ? t.copiedNote : hasSelection ? t.copySelection : t.copyNote}
       >
         {copied ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} strokeWidth={2} />}
       </button>
@@ -623,23 +669,38 @@ export function ReceiptCard({
         onKeyDown={(event) => {
           if (!isTauriRuntime()) handleReceiptShortcut(event.nativeEvent);
         }}
+        onCopy={() => {
+          if (!editing && getCardSelectedText()) {
+            triggerCopiedFeedback();
+          }
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0 || editing || !hasSelection) return;
+          const target = event.target as HTMLElement;
+          if (!target.closest('[data-text-select], [data-keep-selection], button')) {
+            window.getSelection()?.removeAllRanges();
+          }
+        }}
         onContextMenu={handleContextMenu}
         onDoubleClick={(event) => {
           if (editing) return;
           const target = event.target as HTMLElement;
-          if (target.closest('[data-no-drag], button, input, textarea')) return;
+          if (target.closest('[data-no-drag], [data-text-select], button, input, textarea')) return;
           startEdit();
         }}
       >
         <ReceiptPaper
           receipt={previewReceipt}
-          className={`receipt-card ${editing ? 'is-editing' : ''} ${className ?? ''}`}
+          className={`receipt-card ${editing ? 'is-editing' : ''} ${hasSelection && !editing ? 'has-selection' : ''} ${className ?? ''}`}
           style={style}
+          selectable={textSelectable}
+          hasSelection={hasSelection}
           onToggleLine={editing ? undefined : handleToggleLineWithSound}
           onImageClick={editing ? undefined : handleImageClick}
-          onCopyText={editing ? undefined : () => void handleCopy()}
+          onCopyText={editing ? undefined : () => void handleCopy('smart')}
           copied={copied}
           copyLabel={t.copyNote}
+          copySelectionLabel={t.copySelection}
           copiedLabel={t.copiedNote}
           bodyOverride={editor || undefined}
           overlay={
@@ -670,6 +731,17 @@ export function ReceiptCard({
             style={{ left: contextMenu.x, top: contextMenu.y }}
             onPointerDown={(event) => event.stopPropagation()}
           >
+            {contextMenu.selectedText && (
+              <button
+                type="button"
+                role="menuitem"
+                className="context-menu__item"
+                onClick={() => void handleCopy('smart', contextMenu.selectedText)}
+              >
+                <Copy size={13} strokeWidth={2} />
+                <span>{t.copySelection}</span>
+              </button>
+            )}
             <button type="button" role="menuitem" className="context-menu__item" onClick={startEdit}>
               <PencilLine size={13} strokeWidth={2} />
               <span>{t.edit}</span>
@@ -686,7 +758,7 @@ export function ReceiptCard({
               <CornerUpLeft size={13} strokeWidth={2} />
               <span>{t.loadToPrinter}</span>
             </button>
-            <button type="button" role="menuitem" className="context-menu__item" onClick={() => void handleCopy()}>
+            <button type="button" role="menuitem" className="context-menu__item" onClick={() => void handleCopy('all')}>
               <Copy size={13} strokeWidth={2} />
               <span>{t.copyNote}</span>
             </button>

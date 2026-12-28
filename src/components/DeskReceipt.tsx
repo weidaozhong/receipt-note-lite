@@ -61,7 +61,7 @@ export function DeskReceipt({
 
   const handlePointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
     if (event.button !== 0) return;
-    if ((event.target as HTMLElement).closest('[data-no-drag], button, input, textarea')) return;
+    if ((event.target as HTMLElement).closest('[data-no-drag], [data-text-select], button, input, textarea')) return;
     event.currentTarget.setPointerCapture(event.pointerId);
     dragRef.current = {
       pointerX: event.clientX,
@@ -147,6 +147,7 @@ export function DeskReceipt({
         receipt={receipt}
         t={t}
         soundEnabled={soundEnabled}
+        allowTextSelect={!stacked}
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}
         onToggleTranslucent={() => void actions.updateReceipt(receipt.id, { translucent: !receipt.translucent })}

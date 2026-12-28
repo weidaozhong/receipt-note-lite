@@ -1,4 +1,4 @@
-import { useMemo, type CSSProperties, type ReactNode } from 'react';
+import { useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { Check, Copy } from 'lucide-react';
 import type { ReceiptBlock, ReceiptItem } from '../types/receipt';
 import { FONT_FAMILY_CSS, PAPER_THEMES, RECEIPT_WIDTH_PX, TEXT_SIZE_PX } from '../constants/themes';
@@ -16,7 +16,10 @@ interface ReceiptPaperProps {
   /** 提供时在标题右边缘或正文右上角呈现一键复制文字按钮 */
   onCopyText?: () => void;
   copied?: boolean;
+  hasSelection?: boolean;
+  selectable?: boolean;
   copyLabel?: string;
+  copySelectionLabel?: string;
   copiedLabel?: string;
   /** 编辑态时替换标题与正文区域 */
   bodyOverride?: ReactNode;
@@ -39,7 +42,10 @@ export function ReceiptPaper({
   onImageClick,
   onCopyText,
   copied,
+  hasSelection = false,
+  selectable = false,
   copyLabel,
+  copySelectionLabel,
   copiedLabel,
   bodyOverride,
   overlay,
@@ -47,6 +53,7 @@ export function ReceiptPaper({
   style,
 }: ReceiptPaperProps) {
   const paper = PAPER_THEMES[receipt.paperColor] ?? PAPER_THEMES.thermal;
+  const checklistDownRef = useRef<{ hadSelection: boolean; x: number; y: number } | null>(null);
   const blocks = useMemo(
     () => receiptToBlocks(receipt),
     [receipt.blocks, receipt.content, receipt.format, receipt.images],
@@ -107,17 +114,24 @@ export function ReceiptPaper({
   const hasSticker = receipt.accent.startsWith('sticker-');
   const isNarrow = receipt.width === 'narrow';
 
+  const activeCopyLabel = copied ? copiedLabel : hasSelection ? copySelectionLabel ?? copyLabel : copyLabel;
+
   const copyBtn = onCopyText && hasTextToCopy && (
     <button
       type="button"
-      className={`receipt__copy-btn ${copied ? 'is-copied' : ''} ${!hasTitle ? 'receipt__copy-btn--body' : ''}`}
+      className={`receipt__copy-btn ${copied ? 'is-copied' : ''} ${hasSelection && !copied ? 'is-selection-ready' : ''} ${!hasTitle ? 'receipt__copy-btn--body' : ''}`}
       data-no-drag=""
+      data-keep-selection=""
+      onMouseDown={(event) => {
+        // 阻止点击按钮时清空用户刚划选好的文字选区
+        event.preventDefault();
+      }}
       onClick={(event) => {
         event.stopPropagation();
         onCopyText();
       }}
-      title={copied ? copiedLabel : copyLabel}
-      aria-label={copied ? copiedLabel : copyLabel}
+      title={activeCopyLabel}
+      aria-label={activeCopyLabel}
     >
       {copied ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} strokeWidth={1.9} />}
     </button>
@@ -125,7 +139,7 @@ export function ReceiptPaper({
 
   return (
     <div
-      className={`receipt ${hasSticker ? 'receipt--has-sticker' : ''} ${isNarrow ? 'receipt--narrow' : ''} ${className ?? ''}`}
+      className={`receipt ${hasSticker ? 'receipt--has-sticker' : ''} ${isNarrow ? 'receipt--narrow' : ''} ${selectable ? 'receipt--selectable' : ''} ${className ?? ''}`}
       style={paperStyle}
     >
       <ReceiptAccent accent={receipt.accent} />
@@ -143,14 +157,16 @@ export function ReceiptPaper({
             <div className="receipt__body-wrap">
               {hasTitle ? (
                 <div className="receipt__title-row">
-                  <h3 className="receipt__title">{receipt.title}</h3>
+                  <h3 className="receipt__title" data-text-select={selectable ? '' : undefined}>
+                    {receipt.title}
+                  </h3>
                   {copyBtn}
                 </div>
               ) : (
                 copyBtn
               )}
 
-              <div className="receipt__flow">
+              <div className="receipt__flow" data-text-select={selectable ? '' : undefined}>
                 {renderGroups.map((group, groupIdx) => {
                   if (group.kind === 'images') {
                     return (
@@ -190,30 +206,57 @@ export function ReceiptPaper({
                   if (block.kind === 'checklist') {
                     const interactive = Boolean(onToggleLine);
                     return (
-                      <div key={block.id} className={`receipt__line ${block.checked ? 'is-checked' : ''}`}>
-                        <button
-                          type="button"
-                          className="receipt__check"
-                          role="checkbox"
-                          aria-checked={Boolean(block.checked)}
-                          disabled={!interactive}
-                          data-no-drag={interactive ? '' : undefined}
-                          onClick={() => onToggleLine?.(index)}
-                        >
-                          <span className="receipt__box" aria-hidden="true">
-                            <svg viewBox="0 0 12 12" width="10" height="10">
-                              <path
-                                d="M2.2 6.4l2.4 2.3 5.2-5.6"
-                                fill="none"
-                                stroke="currentColor"
-                                strokeWidth="1.8"
-                                strokeLinecap="round"
-                                strokeLinejoin="round"
-                              />
-                            </svg>
+                      <div
+                        key={block.id}
+                        className={`receipt__line receipt__line--checklist ${interactive ? 'is-interactive' : ''} ${block.checked ? 'is-checked' : ''}`}
+                      >
+                        <div className="receipt__check-row">
+                          <button
+                            type="button"
+                            className="receipt__check-btn"
+                            role="checkbox"
+                            aria-checked={Boolean(block.checked)}
+                            disabled={!interactive}
+                            data-no-drag={interactive ? '' : undefined}
+                            onClick={() => onToggleLine?.(index)}
+                          >
+                            <span className="receipt__box" aria-hidden="true">
+                              <svg viewBox="0 0 12 12" width="10" height="10">
+                                <path
+                                  d="M2.2 6.4l2.4 2.3 5.2-5.6"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="1.8"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                            </span>
+                          </button>
+                          <span
+                            className="receipt__text"
+                            data-text-select={selectable ? '' : undefined}
+                            onPointerDown={(event) => {
+                              if (!interactive) return;
+                              // 记录按下瞬间是否已有选区：有选区时轻点待办文字仅取消选区，避免误勾选
+                              checklistDownRef.current = {
+                                hadSelection: Boolean(window.getSelection()?.toString().trim()),
+                                x: event.clientX,
+                                y: event.clientY,
+                              };
+                            }}
+                            onClick={(event) => {
+                              const down = checklistDownRef.current;
+                              checklistDownRef.current = null;
+                              if (!interactive) return;
+                              const moved = down ? Math.hypot(event.clientX - down.x, event.clientY - down.y) >= 4 : false;
+                              if (down?.hadSelection || moved || window.getSelection()?.toString().trim()) return;
+                              onToggleLine?.(index);
+                            }}
+                          >
+                            {block.text}
                           </span>
-                          <span className="receipt__text">{block.text}</span>
-                        </button>
+                        </div>
                       </div>
                     );
                   }
@@ -234,7 +277,9 @@ export function ReceiptPaper({
                           {prefix}
                         </span>
                       )}
-                      <span className="receipt__text">{block.text}</span>
+                      <span className="receipt__text" data-text-select={selectable ? '' : undefined}>
+                        {block.text}
+                      </span>
                     </div>
                   );
                 })}

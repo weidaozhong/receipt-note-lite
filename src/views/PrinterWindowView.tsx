@@ -15,6 +15,7 @@ import {
   minimizeCurrentWindow,
   onCurrentWindowMoved,
   setCurrentWindowPinned,
+  subscribePrinterSummoned,
   syncReceiptWindows,
   waitForReceiptWindowReady,
 } from '../utils/tauri-bridge';
@@ -35,6 +36,7 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
   const rootRef = useRef<HTMLDivElement | null>(null);
   const desktop = isTauriRuntime();
   const [sideOnLeft, setSideOnLeft] = useState(false);
+  const [summonCount, setSummonCount] = useState(0);
 
   const refreshSidePreference = useCallback(async () => {
     if (!desktop) return;
@@ -43,7 +45,7 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
     setSideOnLeft(preferLeft);
   }, [desktop, state.settings.scale]);
 
-  useAutoWindowSize(rootRef, desktop, undefined, `${state.settings.scale}-${sideOnLeft}`, {
+  useAutoWindowSize(rootRef, desktop, undefined, `${state.settings.scale}-${sideOnLeft}-${summonCount}`, {
     smartMain: true,
     anchorRight: sideOnLeft,
   });
@@ -79,6 +81,25 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
     return () => {
       disposed = true;
       window.clearTimeout(timer);
+      unlisten?.();
+    };
+  }, [desktop, refreshSidePreference]);
+
+  useEffect(() => {
+    if (!desktop) return;
+    let disposed = false;
+    let unlisten: (() => void) | null = null;
+    // 从开机静默后台首次唤出主窗口时，重新校准窗口尺寸与屏幕靠边方向
+    void subscribePrinterSummoned(() => {
+      if (disposed) return;
+      setSummonCount((prev) => prev + 1);
+      void refreshSidePreference();
+    }).then((fn) => {
+      if (disposed) fn();
+      else unlisten = fn;
+    });
+    return () => {
+      disposed = true;
       unlisten?.();
     };
   }, [desktop, refreshSidePreference]);

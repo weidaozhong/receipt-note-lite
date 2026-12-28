@@ -124,6 +124,7 @@ export function ReceiptWindowView({ receiptId, state, actions, t }: ReceiptWindo
         receipt={receipt}
         t={t}
         soundEnabled={soundEnabled}
+        allowTextSelect={!stacked}
         className="receipt--floating"
         onToggleLine={(index) => void actions.toggleLine(receipt.id, index)}
         onTogglePin={() => void actions.updateReceipt(receipt.id, { pinned: !receipt.pinned })}

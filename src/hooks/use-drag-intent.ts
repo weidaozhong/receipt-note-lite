@@ -20,7 +20,7 @@ export function useDragIntent({ onDragStart, onTap }: DragIntentOptions) {
   const onPointerDown = useCallback((event: ReactPointerEvent<HTMLElement>) => {
     if (event.button !== 0) return;
     const target = event.target as HTMLElement;
-    if (target.closest('[data-no-drag], button, input, textarea, select, a')) return;
+    if (target.closest('[data-no-drag], [data-text-select], button, input, textarea, select, a')) return;
     originRef.current = { x: event.clientX, y: event.clientY, dragging: false };
   }, []);
 

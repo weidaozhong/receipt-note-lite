@@ -2203,7 +2203,8 @@ html[data-mode='printer'] .paper-output--side:active {
 
 /* 悬停工具条出现时柔和淡隐顶部品牌与编号行，杜绝 6 枚按钮与顶部字样撞车 */
 .receipt-card:not(.is-editing):hover .receipt__head,
-.receipt-card:not(.is-editing):focus-within .receipt__head {
+.receipt-card:not(.is-editing):focus-within .receipt__head,
+.receipt-card:not(.is-editing).has-selection .receipt__head {
   opacity: 0.14;
 }
 
@@ -2303,8 +2304,15 @@ html[data-mode='printer'] .paper-output--side:active {
 .receipt-card:hover .receipt__copy-btn,
 .receipt__copy-btn:hover,
 .receipt__copy-btn:focus-visible,
+.receipt__copy-btn.is-selection-ready,
 .receipt__copy-btn.is-copied {
   opacity: 1;
+}
+
+.receipt__copy-btn.is-selection-ready,
+.receipt-toolbar__btn.is-selection-ready {
+  color: #c94e2a;
+  background: rgba(217, 93, 57, 0.13);
 }
 
 .receipt__copy-btn:hover {
@@ -2533,23 +2541,52 @@ html[data-mode='printer'] .paper-output--side:active {
   overflow-wrap: anywhere;
 }
 
-.receipt__check {
+/* 桌面小票只读态支持鼠标直接划选标题与正文任意范围，前缀符号保持不干扰选区 */
+.receipt--selectable .receipt__title,
+.receipt--selectable .receipt__text {
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
+}
+
+.receipt--selectable .receipt__prefix,
+.receipt--selectable .receipt__check-btn {
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.receipt--selectable .receipt__title::selection,
+.receipt--selectable .receipt__text::selection {
+  background: color-mix(in srgb, var(--paper-ink) 18%, rgba(56, 122, 224, 0.24));
+  color: var(--paper-ink);
+}
+
+.receipt__check-row {
   display: flex;
   gap: 8px;
   align-items: flex-start;
   width: 100%;
   text-align: left;
   border-radius: 4px;
-  cursor: pointer;
   transition: background var(--dur-fast) ease;
 }
 
-.receipt__check:disabled {
-  cursor: inherit;
+.receipt__line--checklist.is-interactive .receipt__check-row:hover {
+  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
 }
 
-.receipt__check:not(:disabled):hover {
-  background: color-mix(in srgb, var(--paper-ink) 5%, transparent);
+.receipt__check-btn {
+  flex: none;
+  display: inline-flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 0 2px 2px 0;
+  margin-right: -2px;
+  cursor: pointer;
+}
+
+.receipt__check-btn:disabled {
+  cursor: inherit;
 }
 
 .receipt__box {
@@ -2710,7 +2747,8 @@ html[data-mode='printer'] .paper-output--side:active {
 }
 
 .receipt-card:hover .receipt-toolbar,
-.receipt-card:focus-within .receipt-toolbar {
+.receipt-card:focus-within .receipt-toolbar,
+.receipt-card.has-selection .receipt-toolbar {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
