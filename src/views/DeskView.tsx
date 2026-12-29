@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Printer as PrinterIcon, Undo2 } from 'lucide-react';
 import type { PersistedState, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
+import { getDetachedReceipts, getStackOrderedReceipts } from '../utils/stack';
 import { emitLoadDraft } from '../utils/tauri-bridge';
 import { playPanelSound, playPaperShuffleSound, playRestoreSound } from '../utils/sound';
 import { formatShortcutDisplay, matchesShortcut } from '../utils/shortcuts';
@@ -22,8 +23,13 @@ const TEAR_DROP_PX = 14;
  * 浏览器预览：在一张模拟桌面上同时展示打印机与所有桌面小票
  */
 export function DeskView({ state, actions, t }: DeskViewProps) {
-  const active = state.receipts.filter((item) => !item.archived);
-  const stacked = state.settings.stackedMode;
+  const active = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
+  const stackOrdered = useMemo(() => getStackOrderedReceipts(state.receipts), [state.receipts]);
+  const detachedReceipts = useMemo(
+    () => getDetachedReceipts(state.receipts, state.settings.stackedMode),
+    [state.receipts, state.settings.stackedMode],
+  );
+  const stacked = state.settings.stackedMode && stackOrdered.length > 1;
   const [printerHidden, setPrinterHidden] = useState(false);
   const [printerPos, setPrinterPos] = useState<{ x: number; y: number }>({ x: 36, y: 28 });
   const printerDragRef = useRef<{ startX: number; startY: number; origX: number; origY: number; active: boolean } | null>(null);
@@ -69,7 +75,10 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
     [actions, active],
   );
 
-  const toggleStack = useCallback(() => void actions.toggleStack(STACK_ANCHOR), [actions]);
+  const toggleStack = useCallback(
+    (focusId?: string) => void actions.toggleStack(STACK_ANCHOR, focusId),
+    [actions],
+  );
 
   const handleArchiveWithUndo = useCallback(
     (receipt: ReceiptItem) => {
@@ -169,31 +178,89 @@ export function DeskView({ state, actions, t }: DeskViewProps) {
         </button>
       )}
 
-      {active.map((receipt) => (
-        <DeskReceipt
-          key={receipt.id}
-          receipt={receipt}
-          t={t}
-          soundEnabled={state.settings.soundEnabled}
-          actions={actions}
-          stacked={stacked}
-          onUnstack={() => {
-            playPaperShuffleSound(state.settings.soundEnabled, false);
-            toggleStack();
-          }}
-          onArchiveWithUndo={handleArchiveWithUndo}
-          onDeleteWithUndo={handleDeleteWithUndo}
-          onLoadToPrinter={(item) =>
-            void emitLoadDraft({
-              title: item.title,
-              content: item.content,
-              blocks: item.blocks,
-              images: item.images,
-              format: item.format,
-            })
-          }
-        />
-      ))}
+      {stacked ? (
+        <>
+          <DeskReceipt
+            key={`stack-${stackOrdered[0].id}`}
+            receipt={stackOrdered[0]}
+            stackReceipts={stackOrdered}
+            t={t}
+            soundEnabled={state.settings.soundEnabled}
+            actions={actions}
+            stacked
+            onUnstack={(focusId) => {
+              playPaperShuffleSound(state.settings.soundEnabled, false);
+              toggleStack(focusId);
+            }}
+            onDetachFromStack={(id) => {
+              playPaperShuffleSound(state.settings.soundEnabled, false);
+              void actions.detachFromStack(id);
+            }}
+            onArchiveWithUndo={handleArchiveWithUndo}
+            onDeleteWithUndo={handleDeleteWithUndo}
+            onLoadToPrinter={(item) =>
+              void emitLoadDraft({
+                title: item.title,
+                content: item.content,
+                blocks: item.blocks,
+                images: item.images,
+                format: item.format,
+              })
+            }
+          />
+          {detachedReceipts.map((receipt) => (
+            <DeskReceipt
+              key={receipt.id}
+              receipt={receipt}
+              t={t}
+              soundEnabled={state.settings.soundEnabled}
+              actions={actions}
+              stacked={false}
+              onUnstack={(focusId) => {
+                playPaperShuffleSound(state.settings.soundEnabled, false);
+                toggleStack(focusId);
+              }}
+              onArchiveWithUndo={handleArchiveWithUndo}
+              onDeleteWithUndo={handleDeleteWithUndo}
+              onLoadToPrinter={(item) =>
+                void emitLoadDraft({
+                  title: item.title,
+                  content: item.content,
+                  blocks: item.blocks,
+                  images: item.images,
+                  format: item.format,
+                })
+              }
+            />
+          ))}
+        </>
+      ) : (
+        active.map((receipt) => (
+          <DeskReceipt
+            key={receipt.id}
+            receipt={receipt}
+            t={t}
+            soundEnabled={state.settings.soundEnabled}
+            actions={actions}
+            stacked={false}
+            onUnstack={(focusId) => {
+              playPaperShuffleSound(state.settings.soundEnabled, false);
+              toggleStack(focusId);
+            }}
+            onArchiveWithUndo={handleArchiveWithUndo}
+            onDeleteWithUndo={handleDeleteWithUndo}
+            onLoadToPrinter={(item) =>
+              void emitLoadDraft({
+                title: item.title,
+                content: item.content,
+                blocks: item.blocks,
+                images: item.images,
+                format: item.format,
+              })
+            }
+          />
+        ))
+      )}
 
       {undoItem && (
         <div className="undo-toast" role="status">

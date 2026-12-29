@@ -45,6 +45,14 @@ export interface I18nStrings {
   retractPaper: string;
   stackToggle: string;
   unstackToggle: string;
+  stackNeedMore: string;
+  stackPrevNote: string;
+  stackNextNote: string;
+  stackExpandShort: string;
+  stackDetachNote: string;
+  stackDetachShort: string;
+  stackEditingLock: string;
+  stackDragHint: string;
   archiveButton: string;
   settingsButton: string;
   pinPrinter: string;
@@ -71,6 +79,8 @@ export interface I18nStrings {
   clearArchiveConfirmTitle: string;
   reopenPrinter: string;
   resizeEditorHint: string;
+  resizeNoteHint: string;
+  resetNoteSize: string;
   translucentOn: string;
   translucentOff: string;
   loadToPrinter: string;
@@ -79,6 +89,10 @@ export interface I18nStrings {
   copiedNote: string;
   exportPng: string;
   exportedPng: string;
+  copyImage: string;
+  copiedImage: string;
+  prevImage: string;
+  nextImage: string;
   clearArchive: string;
   minimizeToTaskbar: string;
   hideToTray: string;
@@ -187,6 +201,14 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     retractPaper: '退纸修改',
     stackToggle: '堆叠整理',
     unstackToggle: '展开平铺',
+    stackNeedMore: '至少 2 张桌面小票才可堆叠',
+    stackPrevNote: '上一张小票（←）',
+    stackNextNote: '下一张小票（→）',
+    stackExpandShort: '展开',
+    stackDetachNote: '抽出此张到桌面',
+    stackDetachShort: '抽出',
+    stackEditingLock: '编辑中',
+    stackDragHint: '按住便签拖动整摞 · 滚轮或点击翻看 · 轻点展开',
     archiveButton: '归档箱',
     settingsButton: '自定义',
     pinPrinter: '置顶机身',
@@ -213,6 +235,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     clearArchiveConfirmTitle: '清空全部已归档小票？',
     reopenPrinter: '呼出打印机',
     resizeEditorHint: '拖拽边缘或横条调整大小（双击恢复默认）',
+    resizeNoteHint: '拖拽右侧或底边微调大小（双击恢复自适应）',
+    resetNoteSize: '恢复默认大小',
     translucentOn: '半透明显示',
     translucentOff: '恢复不透明',
     loadToPrinter: '载入重打',
@@ -221,6 +245,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     copiedNote: '已复制',
     exportPng: '导出图片',
     exportedPng: '已导出',
+    copyImage: '复制图片',
+    copiedImage: '已复制',
+    prevImage: '上一张（←）',
+    nextImage: '下一张（→）',
     clearArchive: '清空归档',
     minimizeToTaskbar: '最小化到任务栏',
     hideToTray: '收起到托盘',
@@ -369,6 +397,14 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     retractPaper: '退紙修改',
     stackToggle: '堆疊整理',
     unstackToggle: '展開平鋪',
+    stackNeedMore: '至少 2 張桌面小票才可堆疊',
+    stackPrevNote: '上一張小票（←）',
+    stackNextNote: '下一張小票（→）',
+    stackExpandShort: '展開',
+    stackDetachNote: '抽出此張至桌面',
+    stackDetachShort: '抽出',
+    stackEditingLock: '編輯中',
+    stackDragHint: '按住便籤拖曳整疊 · 滾輪或點擊翻看 · 輕點展開',
     archiveButton: '封存箱',
     settingsButton: '自訂',
     pinPrinter: '釘選機身',
@@ -395,6 +431,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     clearArchiveConfirmTitle: '清空全部已封存小票？',
     reopenPrinter: '呼出印表機',
     resizeEditorHint: '拖曳邊緣或橫條調整大小（雙擊恢復預設）',
+    resizeNoteHint: '拖曳右側或底邊微調大小（雙擊恢復自適應）',
+    resetNoteSize: '恢復預設大小',
     translucentOn: '半透明顯示',
     translucentOff: '恢復不透明',
     loadToPrinter: '載入重印',
@@ -403,6 +441,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     copiedNote: '已複製',
     exportPng: '匯出圖片',
     exportedPng: '已匯出',
+    copyImage: '複製圖片',
+    copiedImage: '已複製',
+    prevImage: '上一張（←）',
+    nextImage: '下一張（→）',
     clearArchive: '清空封存',
     minimizeToTaskbar: '最小化至工作列',
     hideToTray: '收起至系統匣',
@@ -551,6 +593,14 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     retractPaper: 'Edit Draft',
     stackToggle: 'Stack',
     unstackToggle: 'Spread',
+    stackNeedMore: 'Need at least 2 active notes to stack',
+    stackPrevNote: 'Previous note (←)',
+    stackNextNote: 'Next note (→)',
+    stackExpandShort: 'Spread',
+    stackDetachNote: 'Pop out this note',
+    stackDetachShort: 'Pop out',
+    stackEditingLock: 'Editing',
+    stackDragHint: 'Drag note to move stack · Scroll or click to flip · Tap to spread',
     archiveButton: 'Archive',
     settingsButton: 'Style',
     pinPrinter: 'Pin Printer',
@@ -577,6 +627,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     clearArchiveConfirmTitle: 'Clear all archived notes?',
     reopenPrinter: 'Show Printer',
     resizeEditorHint: 'Drag edges or handle to resize (double-click to reset)',
+    resizeNoteHint: 'Drag edges or corner to resize (double-click to auto-fit)',
+    resetNoteSize: 'Reset size',
     translucentOn: 'Translucent',
     translucentOff: 'Opaque',
     loadToPrinter: 'Load to printer',
@@ -585,6 +637,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     copiedNote: 'Copied',
     exportPng: 'Export PNG',
     exportedPng: 'Exported',
+    copyImage: 'Copy image',
+    copiedImage: 'Copied',
+    prevImage: 'Previous (←)',
+    nextImage: 'Next (→)',
     clearArchive: 'Clear all',
     minimizeToTaskbar: 'Minimize to taskbar',
     hideToTray: 'Hide to tray',
@@ -733,6 +789,14 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     retractPaper: '書き直す',
     stackToggle: 'まとめる',
     unstackToggle: '広げる',
+    stackNeedMore: 'まとめるには 2 枚以上のメモが必要です',
+    stackPrevNote: '前のメモ（←）',
+    stackNextNote: '次のメモ（→）',
+    stackExpandShort: '広げる',
+    stackDetachNote: 'このメモだけ取り出す',
+    stackDetachShort: '出す',
+    stackEditingLock: '編集中',
+    stackDragHint: 'ドラッグで束ごと移動 · スクロールでめくる · クリックで広げる',
     archiveButton: 'アーカイブ',
     settingsButton: 'カスタマイズ',
     pinPrinter: '常に手前',
@@ -759,6 +823,8 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     clearArchiveConfirmTitle: 'アーカイブをすべて削除しますか？',
     reopenPrinter: '本体を表示',
     resizeEditorHint: '端やハンドルをドラッグしてサイズ調整（ダブルクリックで戻す）',
+    resizeNoteHint: '右端や下端をドラッグしてサイズ調整（ダブルクリックで自動に戻す）',
+    resetNoteSize: '元のサイズに戻す',
     translucentOn: '半透明表示',
     translucentOff: '不透明に戻す',
     loadToPrinter: '本体へ読込',
@@ -767,6 +833,10 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     copiedNote: 'コピー済み',
     exportPng: 'PNG保存',
     exportedPng: '保存済み',
+    copyImage: '画像をコピー',
+    copiedImage: 'コピー済み',
+    prevImage: '前へ（←）',
+    nextImage: '次へ（→）',
     clearArchive: 'すべて削除',
     minimizeToTaskbar: 'タスクバーに最小化',
     hideToTray: 'トレイに格納',

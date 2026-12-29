@@ -85,6 +85,10 @@ export interface ReceiptItem {
   textSize: TextSizeId;
   /** 小票宽度档位 */
   width: ReceiptWidthId;
+  /** 用户手动拖拽微调后的小票宽度（px），未设置时按 width 档位自适应 */
+  customWidth?: number;
+  /** 用户手动拖拽微调后的正文区高度（px），未设置时按内容自适应 */
+  customHeight?: number;
   /** 顶部的胶带或贴纸装饰 */
   accent: AccentStyleId;
   /** 是否显示日期时间 */
@@ -117,6 +121,8 @@ export interface ReceiptItem {
   homeX?: number;
   homeY?: number;
   homeTilt?: number;
+  /** 堆叠模式下是否已单张抽出独立留在桌面（退出堆叠时自动复位） */
+  detachedFromStack?: boolean;
 }
 
 export interface AppSettings {

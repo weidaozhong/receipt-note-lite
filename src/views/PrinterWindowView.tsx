@@ -4,6 +4,7 @@ import type { I18nStrings } from '../constants/i18n';
 import type { ReceiptStoreActions } from '../hooks/use-receipt-store';
 import { useAutoWindowSize } from '../hooks/use-auto-window-size';
 import { PrinterStage } from '../components/PrinterStage';
+import { getStackOrderedReceipts, getStackVisibleIds } from '../utils/stack';
 import {
   RECEIPT_WINDOW_PADDING,
   exitApplication,
@@ -17,6 +18,7 @@ import {
   setCurrentWindowPinned,
   subscribePrinterSummoned,
   syncReceiptWindows,
+  syncStackWindows,
   waitForReceiptWindowReady,
 } from '../utils/tauri-bridge';
 
@@ -52,12 +54,44 @@ export function PrinterWindowView({ state, actions, t }: PrinterWindowViewProps)
 
   const active = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
   const activeSignature = active.map((item) => item.id).join('|');
+  const stackVisibleIds = useMemo(
+    () => getStackVisibleIds(state.receipts, state.settings.stackedMode),
+    [state.receipts, state.settings.stackedMode],
+  );
+  const stackVisibleSig = stackVisibleIds ? stackVisibleIds.join('|') : '';
   const activeRef = useRef(active);
   activeRef.current = active;
+  const visibleIdsRef = useRef(stackVisibleIds);
+  visibleIdsRef.current = stackVisibleIds;
+  const prevVisibleSigRef = useRef<string | null>(null);
 
   useEffect(() => {
-    void syncReceiptWindows(activeRef.current);
-  }, [activeSignature]);
+    let cancelled = false;
+    void syncReceiptWindows(activeRef.current).then(() => {
+      if (cancelled) return;
+      const currentActive = activeRef.current;
+      const currentVisible = visibleIdsRef.current;
+      const sigChanged = prevVisibleSigRef.current !== stackVisibleSig;
+      prevVisibleSigRef.current = stackVisibleSig;
+
+      if (currentVisible && currentVisible.length > 0) {
+        const positions = currentActive
+          .filter((item) => currentVisible.includes(item.id))
+          .map((item) => ({ id: item.id, x: item.x, y: item.y }));
+        const topFocus = [...currentActive]
+          .filter((item) => currentVisible.includes(item.id))
+          .sort((a, b) => b.zIndex - a.zIndex)[0]?.id;
+        void syncStackWindows(currentVisible, positions, topFocus ?? currentVisible[0]);
+      } else if (sigChanged) {
+        const ordered = getStackOrderedReceipts(currentActive);
+        const positions = currentActive.map((item) => ({ id: item.id, x: item.x, y: item.y }));
+        void syncStackWindows(null, positions, ordered[0]?.id ?? null);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSignature, stackVisibleSig]);
 
   useEffect(() => {
     void setCurrentWindowPinned(state.settings.printerPinned);

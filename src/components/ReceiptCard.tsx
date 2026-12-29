@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle,
   Archive,
+  ArrowUpRight,
   Check,
   CheckCheck,
   Copy,
@@ -14,23 +15,25 @@ import {
   PencilLine,
   Pin,
   PinOff,
+  RotateCcw,
   Trash2,
   X,
 } from 'lucide-react';
 import type { AccentStyleId, ListFormatId, PaperColorId, ReceiptBlock, ReceiptItem } from '../types/receipt';
 import type { I18nStrings } from '../constants/i18n';
-import { ACCENT_OPTIONS, PAPER_THEMES } from '../constants/themes';
+import { ACCENT_OPTIONS, PAPER_THEMES, RECEIPT_WIDTH_PX } from '../constants/themes';
 import {
   blocksToContent,
   blocksToImages,
   blocksToPlainText,
+  createImageBlock,
   hasBlockContent,
   insertImagesAtCursor,
   receiptToBlocks,
   trimBlocksForPrint,
 } from '../utils/blocks';
 import { exportReceiptAsPng } from '../utils/export-png';
-import { compressImageFiles, MAX_RECEIPT_IMAGES } from '../utils/image-attach';
+import { compressImageFiles, copyReceiptImageToClipboard, MAX_RECEIPT_IMAGES } from '../utils/image-attach';
 import { isTauriRuntime, openImagePreviewWindow } from '../utils/tauri-bridge';
 import {
   playArchiveSound,
@@ -51,6 +54,7 @@ interface ReceiptCardProps {
   t: I18nStrings;
   soundEnabled: boolean;
   allowTextSelect?: boolean;
+  resizable?: boolean;
   className?: string;
   style?: CSSProperties;
   onToggleLine: (blockIndex: number) => void;
@@ -60,6 +64,9 @@ interface ReceiptCardProps {
   onArchive: () => void;
   onDelete: () => void;
   onSave: (patch: Pick<ReceiptItem, 'title' | 'content' | 'blocks' | 'images' | 'format' | 'paperColor' | 'accent'>) => void;
+  onResize?: (patch: Pick<ReceiptItem, 'customWidth' | 'customHeight'>) => void;
+  onDetachFromStack?: () => void;
+  onEditingChange?: (editing: boolean) => void;
   onContextMenuOpenChange?: (open: boolean) => void;
 }
 
@@ -84,6 +91,7 @@ export function ReceiptCard({
   t,
   soundEnabled,
   allowTextSelect = true,
+  resizable = false,
   className,
   style,
   onToggleLine,
@@ -93,6 +101,9 @@ export function ReceiptCard({
   onArchive,
   onDelete,
   onSave,
+  onResize,
+  onDetachFromStack,
+  onEditingChange,
   onContextMenuOpenChange,
 }: ReceiptCardProps) {
   const [draft, setDraft] = useState<{
@@ -103,14 +114,30 @@ export function ReceiptCard({
     accent: AccentStyleId;
   } | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedImageId, setCopiedImageId] = useState<string | null>(null);
   const [hasSelection, setHasSelection] = useState(false);
   const [exported, setExported] = useState(false);
-  const [lightboxSrc, setLightboxSrc] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; images: string[]; index: number } | null>(null);
+  const [dropImageOver, setDropImageOver] = useState(false);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number; selectedText: string } | null>(null);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [resizingAxis, setResizingAxis] = useState<'x' | 'y' | 'xy' | null>(null);
   const copyTimerRef = useRef<number>(0);
+  const copyImageTimerRef = useRef<number>(0);
   const exportTimerRef = useRef<number>(0);
   const cardWrapRef = useRef<HTMLDivElement | null>(null);
+  const paperRootRef = useRef<HTMLDivElement | null>(null);
+  const bodyWrapRef = useRef<HTMLDivElement | null>(null);
+  const resizeDragRef = useRef<{
+    axis: 'x' | 'y' | 'xy';
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+    currentW: number;
+    currentH: number;
+    moved: boolean;
+  } | null>(null);
   const editorRef = useRef<RichReceiptEditorHandle | null>(null);
   const editorFileInputRef = useRef<HTMLInputElement | null>(null);
   const editing = draft !== null;
@@ -145,6 +172,7 @@ export function ReceiptCard({
   useEffect(
     () => () => {
       window.clearTimeout(copyTimerRef.current);
+      window.clearTimeout(copyImageTimerRef.current);
       window.clearTimeout(exportTimerRef.current);
     },
     [],
@@ -153,6 +181,10 @@ export function ReceiptCard({
   useEffect(() => {
     onContextMenuOpenChange?.(contextMenu !== null);
   }, [contextMenu, onContextMenuOpenChange]);
+
+  useEffect(() => {
+    onEditingChange?.(editing);
+  }, [editing, onEditingChange]);
 
   useEffect(() => {
     if (!contextMenu) return;
@@ -298,13 +330,89 @@ export function ReceiptCard({
     }
   };
 
-  const handleImageClick = (src: string) => {
+  const handleImageClick = (src: string, imageIndex: number) => {
     playClickSound(soundEnabled);
+    const allImages = blocksToImages(receiptToBlocks(receipt));
     if (isTauriRuntime()) {
-      void openImagePreviewWindow(src);
+      void openImagePreviewWindow(src, allImages, imageIndex);
     } else {
-      setLightboxSrc(src);
+      setLightbox({ src, images: allImages, index: imageIndex });
     }
+  };
+
+  const handleCardDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (editing || deleteDialogOpen) return;
+    if (!Array.from(event.dataTransfer.types).includes('Files')) return;
+    const curCount = blocksToImages(receiptToBlocks(receipt)).length;
+    if (curCount >= MAX_RECEIPT_IMAGES) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!dropImageOver) setDropImageOver(true);
+  };
+
+  const handleCardDragLeave = (event: ReactDragEvent<HTMLDivElement>) => {
+    if (!dropImageOver) return;
+    const related = event.relatedTarget as Node | null;
+    if (related && event.currentTarget.contains(related)) return;
+    setDropImageOver(false);
+  };
+
+  const appendImageFilesToReceipt = async (files: Iterable<File | Blob>) => {
+    const currentBlocks = receiptToBlocks(receipt);
+    const curCount = blocksToImages(currentBlocks).length;
+    const added = await compressImageFiles(files, curCount);
+    if (added.length === 0) return;
+
+    playClickSound(soundEnabled);
+    const nextBlocks = [...currentBlocks, ...added.map((src) => createImageBlock(src))];
+    const derivedImages = blocksToImages(nextBlocks);
+    onSave({
+      title: receipt.title,
+      content: blocksToContent(nextBlocks),
+      blocks: nextBlocks,
+      images: derivedImages.length > 0 ? derivedImages : undefined,
+      format: 'plain',
+      paperColor: receipt.paperColor,
+      accent: receipt.accent,
+    });
+  };
+
+  const handleImageCopy = async (src: string, imgId: string) => {
+    const ok = await copyReceiptImageToClipboard(src);
+    if (!ok) return;
+    playClickSound(soundEnabled);
+    setCopiedImageId(imgId);
+    window.clearTimeout(copyImageTimerRef.current);
+    copyImageTimerRef.current = window.setTimeout(() => setCopiedImageId(null), 1400);
+  };
+
+  const handleCardPasteImages = (event: ClipboardEvent) => {
+    if (editing || deleteDialogOpen || lightbox) return;
+    const target = event.target as HTMLElement | null;
+    if (target?.closest('input, textarea, [contenteditable]')) return;
+    const items = event.clipboardData?.items;
+    if (!items) return;
+    const imageFiles: File[] = [];
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) imageFiles.push(file);
+      }
+    }
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    void appendImageFilesToReceipt(imageFiles);
+  };
+
+  const handleCardDrop = async (event: ReactDragEvent<HTMLDivElement>) => {
+    setDropImageOver(false);
+    if (editing || deleteDialogOpen) return;
+    if (!event.dataTransfer.files || event.dataTransfer.files.length === 0) return;
+    const imageFiles = Array.from(event.dataTransfer.files).filter((file) => file.type.startsWith('image/'));
+    if (imageFiles.length === 0) return;
+    event.preventDefault();
+    event.stopPropagation();
+    await appendImageFilesToReceipt(imageFiles);
   };
 
   const handleExportPng = async () => {
@@ -366,7 +474,7 @@ export function ReceiptCard({
 
   // 独立小票窗口或当前聚焦的小票卡片支持键盘直达：Ctrl+C 复制、Ctrl+E 编辑、Ctrl+D 归档、Delete 删除确认
   const handleReceiptShortcut = (event: KeyboardEvent) => {
-    if (editing || deleteDialogOpen || lightboxSrc) return;
+    if (editing || deleteDialogOpen || lightbox) return;
     const target = event.target as HTMLElement | null;
     if (target?.closest('input, textarea, [contenteditable]')) return;
 
@@ -402,7 +510,11 @@ export function ReceiptCard({
   useEffect(() => {
     if (!isTauriRuntime()) return;
     window.addEventListener('keydown', handleReceiptShortcut);
-    return () => window.removeEventListener('keydown', handleReceiptShortcut);
+    window.addEventListener('paste', handleCardPasteImages);
+    return () => {
+      window.removeEventListener('keydown', handleReceiptShortcut);
+      window.removeEventListener('paste', handleCardPasteImages);
+    };
   });
 
   const openDeleteDialog = () => {
@@ -411,19 +523,161 @@ export function ReceiptCard({
     setDeleteDialogOpen(true);
   };
 
+  const baseReceiptWidth = RECEIPT_WIDTH_PX[receipt.width] ?? 256;
+
+  const applyLiveResize = (nextW: number | null, nextH: number | null, lockHeight: boolean) => {
+    const paperEl = paperRootRef.current;
+    if (!paperEl) return;
+    if (nextW !== null) paperEl.style.setProperty('--receipt-width', `${nextW}px`);
+    else paperEl.style.setProperty('--receipt-width', `${baseReceiptWidth}px`);
+
+    if (lockHeight && nextH !== null) {
+      paperEl.style.setProperty('--receipt-body-h', `${nextH}px`);
+      paperEl.classList.add('is-height-custom');
+    } else if (!lockHeight) {
+      paperEl.style.removeProperty('--receipt-body-h');
+      paperEl.classList.remove('is-height-custom');
+    }
+  };
+
+  const resetCustomSize = () => {
+    if (!onResize) return;
+    if (receipt.customWidth === undefined && receipt.customHeight === undefined) return;
+    playClickSound(soundEnabled);
+    applyLiveResize(null, null, false);
+    onResize({ customWidth: undefined, customHeight: undefined });
+  };
+
+  const startNoteResize = (axis: 'x' | 'y' | 'xy') => (event: ReactPointerEvent<HTMLDivElement>) => {
+    if (!resizable || !onResize || editing || deleteDialogOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    } catch {
+      // 合成事件或已释放指针时忽略捕获异常
+    }
+    const startW = Math.round(paperRootRef.current?.getBoundingClientRect().width ?? receipt.customWidth ?? baseReceiptWidth);
+    const startH = Math.round(bodyWrapRef.current?.getBoundingClientRect().height ?? receipt.customHeight ?? 260);
+    resizeDragRef.current = {
+      axis,
+      startX: event.clientX,
+      startY: event.clientY,
+      startW,
+      startH,
+      currentW: startW,
+      currentH: startH,
+      moved: false,
+    };
+    setResizingAxis(axis);
+  };
+
+  const handleNoteResizeMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const drag = resizeDragRef.current;
+    if (!drag) return;
+    if (!drag.moved && Math.hypot(event.clientX - drag.startX, event.clientY - drag.startY) < 2) {
+      return;
+    }
+    drag.moved = true;
+    const availW = window.screen?.availWidth || window.innerWidth || 1280;
+    const availH = window.screen?.availHeight || window.innerHeight || 900;
+    const maxW = Math.min(640, Math.max(360, availW - 80));
+    const maxH = Math.max(420, availH - 180);
+
+    if (drag.axis === 'x' || drag.axis === 'xy') {
+      drag.currentW = Math.round(Math.min(maxW, Math.max(200, drag.startW + (event.clientX - drag.startX))));
+    }
+    if (drag.axis === 'y' || drag.axis === 'xy') {
+      drag.currentH = Math.round(Math.min(maxH, Math.max(120, drag.startH + (event.clientY - drag.startY))));
+    }
+
+    const keepCustomH = drag.axis === 'x' ? typeof receipt.customHeight === 'number' : true;
+    applyLiveResize(
+      drag.axis === 'y' ? (receipt.customWidth ?? null) : drag.currentW,
+      drag.axis === 'x' ? (receipt.customHeight ?? null) : drag.currentH,
+      keepCustomH,
+    );
+  };
+
+  const handleNoteResizeUp = () => {
+    const drag = resizeDragRef.current;
+    resizeDragRef.current = null;
+    setResizingAxis(null);
+    if (!drag || !drag.moved || !onResize) return;
+
+    const nextW =
+      drag.axis === 'y'
+        ? receipt.customWidth
+        : Math.abs(drag.currentW - baseReceiptWidth) <= 8
+          ? undefined
+          : drag.currentW;
+    const nextH = drag.axis === 'x' ? receipt.customHeight : drag.currentH;
+    applyLiveResize(nextW ?? null, nextH ?? null, typeof nextH === 'number');
+    onResize({ customWidth: nextW, customHeight: nextH });
+  };
+
+  const resizeHandles = !editing && !deleteDialogOpen && resizable && onResize && (
+    <>
+      <div
+        className={`receipt__edge-resize receipt__edge-resize--right ${resizingAxis === 'x' ? 'is-dragging' : ''}`}
+        title={t.resizeNoteHint}
+        aria-hidden="true"
+        data-no-drag=""
+        onPointerDown={startNoteResize('x')}
+        onPointerMove={handleNoteResizeMove}
+        onPointerUp={handleNoteResizeUp}
+        onPointerCancel={handleNoteResizeUp}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          resetCustomSize();
+        }}
+      />
+      <div
+        className={`receipt__edge-resize receipt__edge-resize--bottom ${resizingAxis === 'y' ? 'is-dragging' : ''}`}
+        title={t.resizeNoteHint}
+        aria-hidden="true"
+        data-no-drag=""
+        onPointerDown={startNoteResize('y')}
+        onPointerMove={handleNoteResizeMove}
+        onPointerUp={handleNoteResizeUp}
+        onPointerCancel={handleNoteResizeUp}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          resetCustomSize();
+        }}
+      />
+      <div
+        className={`receipt__edge-resize receipt__edge-resize--corner ${resizingAxis === 'xy' ? 'is-dragging' : ''}`}
+        title={t.resizeNoteHint}
+        aria-hidden="true"
+        data-no-drag=""
+        onPointerDown={startNoteResize('xy')}
+        onPointerMove={handleNoteResizeMove}
+        onPointerUp={handleNoteResizeUp}
+        onPointerCancel={handleNoteResizeUp}
+        onDoubleClick={(event) => {
+          event.stopPropagation();
+          resetCustomSize();
+        }}
+      />
+    </>
+  );
+
+  const hasCustomSize = Boolean(onResize && (receipt.customWidth !== undefined || receipt.customHeight !== undefined));
+
   const toolbar = !editing && !deleteDialogOpen && (
     <div className="receipt-toolbar" data-no-drag="">
-      <button
-        type="button"
-        className={`receipt-toolbar__btn ${copied ? 'is-copied' : ''} ${hasSelection && !copied ? 'is-selection-ready' : ''}`}
-        data-keep-selection=""
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => void handleCopy('smart')}
-        title={copied ? t.copiedNote : hasSelection ? t.copySelection : t.copyNote}
-        aria-label={copied ? t.copiedNote : hasSelection ? t.copySelection : t.copyNote}
-      >
-        {copied ? <Check size={13} strokeWidth={2.4} /> : <Copy size={13} strokeWidth={2} />}
-      </button>
+      {hasCustomSize && (
+        <button
+          type="button"
+          className="receipt-toolbar__btn is-active"
+          onClick={resetCustomSize}
+          title={t.resetNoteSize}
+          aria-label={t.resetNoteSize}
+        >
+          <RotateCcw size={13} strokeWidth={2.1} />
+        </button>
+      )}
       <button
         type="button"
         className={`receipt-toolbar__btn ${exported ? 'is-copied' : ''}`}
@@ -665,7 +919,10 @@ export function ReceiptCard({
       <div
         ref={cardWrapRef}
         tabIndex={editing ? -1 : 0}
-        className={`receipt-focus-wrap ${receipt.translucent && !editing ? 'receipt-translucent-wrap' : ''}`}
+        className={`receipt-focus-wrap ${receipt.translucent && !editing ? 'receipt-translucent-wrap' : ''} ${dropImageOver ? 'is-drop-image' : ''}`}
+        onDragOver={handleCardDragOver}
+        onDragLeave={handleCardDragLeave}
+        onDrop={(event) => void handleCardDrop(event)}
         onKeyDown={(event) => {
           if (!isTauriRuntime()) handleReceiptShortcut(event.nativeEvent);
         }}
@@ -673,6 +930,9 @@ export function ReceiptCard({
           if (!editing && getCardSelectedText()) {
             triggerCopiedFeedback();
           }
+        }}
+        onPaste={(event) => {
+          if (!isTauriRuntime()) handleCardPasteImages(event.nativeEvent);
         }}
         onPointerDown={(event) => {
           if (event.button !== 0 || editing || !hasSelection) return;
@@ -691,12 +951,18 @@ export function ReceiptCard({
       >
         <ReceiptPaper
           receipt={previewReceipt}
-          className={`receipt-card ${editing ? 'is-editing' : ''} ${hasSelection && !editing ? 'has-selection' : ''} ${className ?? ''}`}
+          paperRootRef={paperRootRef}
+          bodyWrapRef={bodyWrapRef}
+          className={`receipt-card ${editing ? 'is-editing' : ''} ${resizingAxis ? 'is-resizing' : ''} ${hasSelection && !editing ? 'has-selection' : ''} ${className ?? ''}`}
           style={style}
           selectable={textSelectable}
           hasSelection={hasSelection}
           onToggleLine={editing ? undefined : handleToggleLineWithSound}
           onImageClick={editing ? undefined : handleImageClick}
+          onImageCopy={editing ? undefined : (src, imgId) => void handleImageCopy(src, imgId)}
+          copiedImageId={copiedImageId}
+          copyImageLabel={t.copyImage}
+          copiedImageLabel={t.copiedImage}
           onCopyText={editing ? undefined : () => void handleCopy('smart')}
           copied={copied}
           copyLabel={t.copyNote}
@@ -708,18 +974,26 @@ export function ReceiptCard({
               {toolbar}
               {pinBadge}
               {deleteConfirmOverlay}
+              {dropImageOver && <div className="receipt-drop-overlay">{t.imageDropHint}</div>}
             </>
           }
+          outerOverlay={resizeHandles || undefined}
         />
       </div>
 
-      {lightboxSrc && (
+      {lightbox && (
         <ImageLightbox
-          src={lightboxSrc}
+          src={lightbox.src}
+          images={lightbox.images}
+          initialIndex={lightbox.index}
           saveLabel={t.exportPng}
           savedLabel={t.exportedPng}
+          copyLabel={t.copyImage}
+          copiedLabel={t.copiedImage}
+          prevLabel={t.prevImage}
+          nextLabel={t.nextImage}
           closeLabel={t.close}
-          onClose={() => setLightboxSrc(null)}
+          onClose={() => setLightbox(null)}
         />
       )}
 
@@ -790,6 +1064,20 @@ export function ReceiptCard({
               {receipt.translucent ? <Eye size={13} strokeWidth={2} /> : <EyeOff size={13} strokeWidth={2} />}
               <span>{receipt.translucent ? t.translucentOff : t.translucentOn}</span>
             </button>
+            {onDetachFromStack && (
+              <button
+                type="button"
+                role="menuitem"
+                className="context-menu__item"
+                onClick={() => {
+                  setContextMenu(null);
+                  onDetachFromStack();
+                }}
+              >
+                <ArrowUpRight size={13} strokeWidth={2} />
+                <span>{t.stackDetachNote}</span>
+              </button>
+            )}
             <div className="context-menu__divider" />
             {canClearCompleted && (
               <button type="button" role="menuitem" className="context-menu__item" onClick={handleClearCompletedItems}>

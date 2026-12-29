@@ -7,6 +7,7 @@ import { createInitialState } from '../constants/themes';
 import { DEFAULT_SHORTCUTS } from './shortcuts';
 
 const STORAGE_KEY = 'receipt-note-lite-state-v1';
+const DRAFT_STORAGE_KEY = 'receipt-note-lite-draft-v1';
 const STATE_EVENT = 'receipt-state-updated';
 const WINDOW_READY_EVENT = 'receipt-window-ready';
 const LOAD_DRAFT_EVENT = 'receipt-load-draft';
@@ -95,6 +96,14 @@ function sanitizePersistedState(raw: unknown, includeSamples: boolean): Persiste
           ...item,
           // 统一保持端正水平显示，修复旧版本随机倾角导致的斜切与文字发虚
           tilt: 0,
+          customWidth:
+            typeof item.customWidth === 'number' && Number.isFinite(item.customWidth)
+              ? Math.round(Math.min(680, Math.max(200, item.customWidth)))
+              : undefined,
+          customHeight:
+            typeof item.customHeight === 'number' && Number.isFinite(item.customHeight)
+              ? Math.round(Math.min(1600, Math.max(120, item.customHeight)))
+              : undefined,
           images: Array.isArray(item.images)
             ? item.images
                 .filter(
@@ -195,7 +204,7 @@ export async function loadPersistedState(): Promise<PersistedState> {
 /**
  * 将内存中的单张 data URL 图片独立写入本地图片目录，返回轻量 local-img:// 引用并写入缓存
  */
-async function externalizeImageRef(src: string): Promise<string> {
+export async function persistReceiptImage(src: string): Promise<string> {
   if (!isTauriRuntime() || !src.startsWith('data:image/')) return src;
   try {
     const ref = await invoke<string>('save_receipt_image', { dataUrl: src });
@@ -262,6 +271,27 @@ export async function cleanupUnusedReceiptImages(receipts: ReceiptItem[]): Promi
       }
     }
   }
+  // 同时保护未打印草稿里引用的本地图片，避免删除其他小票时误删草稿图
+  try {
+    const rawDraft = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+    if (rawDraft) {
+      const parsed = JSON.parse(rawDraft) as { blocks?: ReceiptBlock[]; images?: string[] };
+      if (Array.isArray(parsed.images)) {
+        for (const img of parsed.images) {
+          if (typeof img === 'string' && img.startsWith(LOCAL_IMG_PREFIX)) referenced.add(img);
+        }
+      }
+      if (Array.isArray(parsed.blocks)) {
+        for (const block of parsed.blocks) {
+          if (block && block.type === 'image' && typeof block.src === 'string' && block.src.startsWith(LOCAL_IMG_PREFIX)) {
+            referenced.add(block.src);
+          }
+        }
+      }
+    }
+  } catch {
+    // 忽略草稿解析异常
+  }
   try {
     await invoke('cleanup_unused_images', { referenced: Array.from(referenced) });
   } catch {
@@ -286,7 +316,7 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
                 if (src.startsWith('data:image/')) {
                   changed = true;
                   hasExternalized = true;
-                  return externalizeImageRef(src);
+                  return persistReceiptImage(src);
                 }
                 return src;
               }),
@@ -299,7 +329,7 @@ export async function savePersistedState(state: PersistedState): Promise<void> {
                 if (block.type === 'image' && block.src.startsWith('data:image/')) {
                   changed = true;
                   hasExternalized = true;
-                  const ref = await externalizeImageRef(block.src);
+                  const ref = await persistReceiptImage(block.src);
                   return { ...block, src: ref };
                 }
                 return block;
@@ -344,6 +374,39 @@ export async function subscribeStateUpdates(onUpdate: () => void): Promise<() =>
     });
   } catch {
     return () => {};
+  }
+}
+
+export interface ReceiptWindowTarget {
+  id: string;
+  x: number;
+  y: number;
+}
+
+export interface PreviewImagePayload {
+  images: string[];
+  index: number;
+}
+
+/**
+ * 同步桌面小票的单窗口纸叠显隐状态：
+ * - visibleIds 非空：仅保留顶层纸叠承载窗与单张抽出的窗口可见，其余底层窗口静默隐藏
+ * - visibleIds 为 null：先将所有小票窗口恢复到各自原位，再统一显示（零闪跳展开）
+ */
+export async function syncStackWindows(
+  visibleIds: string[] | null,
+  positions?: ReceiptWindowTarget[],
+  focusId?: string | null,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('sync_stack_windows', {
+      visibleIds,
+      positions: positions && positions.length > 0 ? positions : null,
+      focusId: focusId ?? null,
+    });
+  } catch {
+    // 忽略
   }
 }
 
@@ -446,21 +509,37 @@ export async function getMainWindowSidePreference(bodyWidth: number): Promise<bo
 }
 
 /**
- * 打开桌面独立大图预览窗（支持高清查看与另存为原图）
+ * 打开桌面独立大图预览窗（支持高清查看、同票多图切换、复制原图与另存为原图）
  */
-export async function openImagePreviewWindow(src: string): Promise<void> {
+export async function openImagePreviewWindow(src: string, images?: string[], index?: number): Promise<void> {
   if (!isTauriRuntime()) return;
   try {
-    await invoke('open_image_preview_window', { src });
+    await invoke('open_image_preview_window', {
+      src,
+      images: images && images.length > 0 ? images : null,
+      index: typeof index === 'number' ? index : null,
+    });
   } catch {
     // 忽略
   }
 }
 
-export async function getPreviewImage(): Promise<string | null> {
+/**
+ * 按原图尺寸自适应调整独立预览窗大小并居中展示
+ */
+export async function fitImagePreviewWindow(imgWidth: number, imgHeight: number): Promise<void> {
+  if (!isTauriRuntime()) return;
+  try {
+    await invoke('fit_image_preview_window', { imgWidth, imgHeight });
+  } catch {
+    // 忽略
+  }
+}
+
+export async function getPreviewImage(): Promise<PreviewImagePayload | null> {
   if (!isTauriRuntime()) return null;
   try {
-    return await invoke<string | null>('get_preview_image');
+    return await invoke<PreviewImagePayload | null>('get_preview_image');
   } catch {
     return null;
   }

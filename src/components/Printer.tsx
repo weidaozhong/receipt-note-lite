@@ -511,10 +511,26 @@ export function Printer(props: PrinterProps) {
           <button
             type="button"
             className={`tool-btn ${settings.stackedMode ? 'is-active' : ''}`}
-            disabled={activeReceipts.length === 0}
+            disabled={!settings.stackedMode && activeReceipts.length < 2}
             onClick={props.onToggleStack}
-            title={activeReceipts.length === 0 ? t.noActiveNotes : settings.stackedMode ? t.unstackToggle : t.stackToggle}
-            aria-label={activeReceipts.length === 0 ? t.noActiveNotes : settings.stackedMode ? t.unstackToggle : t.stackToggle}
+            title={
+              activeReceipts.length === 0
+                ? t.noActiveNotes
+                : !settings.stackedMode && activeReceipts.length < 2
+                  ? t.stackNeedMore
+                  : settings.stackedMode
+                    ? t.unstackToggle
+                    : t.stackToggle
+            }
+            aria-label={
+              activeReceipts.length === 0
+                ? t.noActiveNotes
+                : !settings.stackedMode && activeReceipts.length < 2
+                  ? t.stackNeedMore
+                  : settings.stackedMode
+                    ? t.unstackToggle
+                    : t.stackToggle
+            }
             aria-pressed={settings.stackedMode}
           >
             <Layers size={14} strokeWidth={1.9} />
@@ -589,6 +605,7 @@ export function Printer(props: PrinterProps) {
                 value={title}
                 maxLength={60}
                 placeholder={t.titlePlaceholder}
+                aria-label={t.titlePlaceholder}
                 onChange={(event) => props.onTitleChange(event.target.value)}
                 onKeyDown={(event) => {
                   if (matchesShortcut(event.nativeEvent, settings.shortcuts.printOrTear)) {

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{
     menu::{MenuBuilder, MenuItemBuilder},
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
@@ -34,16 +34,25 @@ const DEFAULT_TOGGLE_ALL_NOTES: &str = "Ctrl+Left";
 const RELEASES_PAGE_URL: &str = "https://github.com/weidaozhong/receipt-note-lite/releases/latest";
 /// 单份状态文件上限，兼容历史内联图片并防止异常数据写满磁盘
 const MAX_STATE_BYTES: usize = 32 * 1024 * 1024;
-/// 单张小票图片文件上限
-const MAX_SINGLE_IMAGE_BYTES: usize = 8 * 1024 * 1024;
+/// 单张小票图片文件上限（原图无损落盘）
+const MAX_SINGLE_IMAGE_BYTES: usize = 24 * 1024 * 1024;
 /// 单张导出 PNG 文件大小上限
-const MAX_EXPORT_PNG_BYTES: usize = 16 * 1024 * 1024;
+const MAX_EXPORT_PNG_BYTES: usize = 32 * 1024 * 1024;
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PreviewImagePayload {
+    images: Vec<String>,
+    index: usize,
+}
 
 static ALL_NOTES_HIDDEN: AtomicBool = AtomicBool::new(false);
 /// 记录最近一次成功的更新源索引，下载安装包时优先命中同一畅通线路
 static PREFERRED_UPDATE_ROUTE: AtomicUsize = AtomicUsize::new(0);
-/// 当前在大图预览窗中展示的图片引用（local-img:// 或 data:image/...）
-static PREVIEW_IMAGE_SRC: Mutex<Option<String>> = Mutex::new(None);
+/// 当前在大图预览窗中展示的图片列表与索引（local-img:// 或 data:image/...）
+static PREVIEW_IMAGE_STATE: Mutex<Option<PreviewImagePayload>> = Mutex::new(None);
+/// 堆叠模式下允许可见的小票窗口 ID 集合（顶层纸叠承载窗 + 已单张抽出的桌面窗；None 表示平铺全显示）
+static STACK_VISIBLE_IDS: Mutex<Option<Vec<String>>> = Mutex::new(None);
 
 /// 海内外多线路签名更新源：优先命中实时性最高的节点，单源旧缓存或超时时自动顺延核验其余线路
 const UPDATE_ROUTES: &[&str] = &[
@@ -230,10 +239,18 @@ fn toggle_main_window(app: &AppHandle) {
 
 fn set_all_receipt_windows_visible(app: &AppHandle, visible: bool) {
     ALL_NOTES_HIDDEN.store(!visible, Ordering::Relaxed);
+    let visible_ids = STACK_VISIBLE_IDS.lock().ok().and_then(|slot| slot.clone());
     for (label, window) in app.webview_windows() {
-        if label.starts_with(RECEIPT_WINDOW_PREFIX) {
+        if let Some(id) = label.strip_prefix(RECEIPT_WINDOW_PREFIX) {
             if visible {
-                let _ = window.show();
+                let allowed = visible_ids
+                    .as_ref()
+                    .map_or(true, |ids| ids.iter().any(|allowed_id| allowed_id == id));
+                if allowed {
+                    let _ = window.show();
+                } else {
+                    let _ = window.hide();
+                }
             } else {
                 let _ = window.hide();
             }
@@ -243,10 +260,18 @@ fn set_all_receipt_windows_visible(app: &AppHandle, visible: bool) {
 
 fn raise_all_receipt_windows(app: &AppHandle) {
     ALL_NOTES_HIDDEN.store(false, Ordering::Relaxed);
+    let visible_ids = STACK_VISIBLE_IDS.lock().ok().and_then(|slot| slot.clone());
     for (label, window) in app.webview_windows() {
-        if label.starts_with(RECEIPT_WINDOW_PREFIX) {
-            let _ = window.show();
-            let _ = window.set_focus();
+        if let Some(id) = label.strip_prefix(RECEIPT_WINDOW_PREFIX) {
+            let allowed = visible_ids
+                .as_ref()
+                .map_or(true, |ids| ids.iter().any(|allowed_id| allowed_id == id));
+            if allowed {
+                let _ = window.show();
+                let _ = window.set_focus();
+            } else {
+                let _ = window.hide();
+            }
         }
     }
 }
@@ -422,12 +447,91 @@ fn sync_global_shortcuts(
     apply_global_shortcuts(&app, &toggle_printer, &toggle_all_notes)
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ReceiptWindowTarget {
+    id: String,
+    x: f64,
+    y: f64,
+}
+
+/// 同步桌面小票堆叠状态：
+/// - 堆叠态（visible_ids = Some）：仅保留顶层纸叠承载窗与已单张抽出的窗口可见并定位，其余底层窗口静默隐藏
+/// - 展开态（visible_ids = None）：先将各窗口定位回各自原位再统一显示，杜绝展开瞬间的闪跳
+#[tauri::command]
+fn sync_stack_windows(
+    app: AppHandle,
+    visible_ids: Option<Vec<String>>,
+    positions: Option<Vec<ReceiptWindowTarget>>,
+    focus_id: Option<String>,
+) -> Result<(), String> {
+    let valid_visible = visible_ids.map(|ids| {
+        ids.into_iter()
+            .filter(|id| is_valid_receipt_id(id))
+            .collect::<Vec<_>>()
+    });
+    if let Ok(mut slot) = STACK_VISIBLE_IDS.lock() {
+        *slot = valid_visible.clone();
+    }
+
+    if let Some(targets) = positions {
+        for target in targets {
+            if !is_valid_receipt_id(&target.id) {
+                continue;
+            }
+            let label = format!("{RECEIPT_WINDOW_PREFIX}{}", target.id);
+            if let Some(win) = app.get_webview_window(&label) {
+                let (safe_x, safe_y) = clamp_to_visible_monitors(&app, target.x, target.y);
+                let _ = win.set_position(tauri::LogicalPosition::new(safe_x, safe_y));
+            }
+        }
+    }
+
+    if ALL_NOTES_HIDDEN.load(Ordering::Relaxed) {
+        return Ok(());
+    }
+
+    match valid_visible {
+        Some(ref allowed) => {
+            for (label, win) in app.webview_windows() {
+                if let Some(id) = label.strip_prefix(RECEIPT_WINDOW_PREFIX) {
+                    if allowed.iter().any(|a| a == id) {
+                        let _ = win.show();
+                    } else {
+                        let _ = win.hide();
+                    }
+                }
+            }
+        }
+        None => {
+            for (label, win) in app.webview_windows() {
+                if label.starts_with(RECEIPT_WINDOW_PREFIX) {
+                    let _ = win.show();
+                }
+            }
+        }
+    }
+
+    if let Some(fid) = focus_id.filter(|id| is_valid_receipt_id(id)) {
+        let focus_label = format!("{RECEIPT_WINDOW_PREFIX}{fid}");
+        if let Some(win) = app.get_webview_window(&focus_label) {
+            let _ = win.set_focus();
+        }
+    }
+    Ok(())
+}
+
 #[tauri::command]
 fn focus_receipt_window(app: AppHandle, id: String) {
     if !is_valid_receipt_id(&id) {
         return;
     }
-    let label = format!("{RECEIPT_WINDOW_PREFIX}{id}");
+    let visible_ids = STACK_VISIBLE_IDS.lock().ok().and_then(|slot| slot.clone());
+    let target_id = match visible_ids {
+        Some(ref ids) if !ids.is_empty() && !ids.iter().any(|allowed| allowed == &id) => ids[0].clone(),
+        _ => id,
+    };
+    let label = format!("{RECEIPT_WINDOW_PREFIX}{target_id}");
     if let Some(window) = app.get_webview_window(&label) {
         let _ = window.show();
         let _ = window.set_focus();
@@ -692,7 +796,8 @@ fn is_safe_image_filename(name: &str) -> bool {
     if !name.starts_with("img-") || name.len() > 64 || name.contains("..") {
         return false;
     }
-    let valid_ext = name.ends_with(".webp") || name.ends_with(".png") || name.ends_with(".jpg");
+    let valid_ext =
+        name.ends_with(".webp") || name.ends_with(".png") || name.ends_with(".jpg") || name.ends_with(".gif");
     valid_ext && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
@@ -775,6 +880,7 @@ fn save_receipt_image(app: AppHandle, data_url: String) -> Result<String, String
         "data:image/webp" => "webp",
         "data:image/png" => "png",
         "data:image/jpeg" | "data:image/jpg" => "jpg",
+        "data:image/gif" => "gif",
         _ => return Err("unsupported image mime".into()),
     };
     let bytes = decode_base64(b64)?;
@@ -807,6 +913,8 @@ fn read_receipt_image(app: AppHandle, image_ref: String) -> Result<String, Strin
         "image/webp"
     } else if name.ends_with(".png") {
         "image/png"
+    } else if name.ends_with(".gif") {
+        "image/gif"
     } else {
         "image/jpeg"
     };
@@ -837,11 +945,24 @@ fn cleanup_unused_images(app: AppHandle, referenced: Vec<String>) -> Result<(), 
     Ok(())
 }
 
-/// 打开独立高清大图预览窗口，解决窄小票窗口内图片缩略过小的问题
+/// 打开独立高清大图预览窗口，支持单图及同票多图连续切换、原图缩放与复制/导出
 #[tauri::command]
-async fn open_image_preview_window(app: AppHandle, src: String) -> Result<(), String> {
-    if let Ok(mut slot) = PREVIEW_IMAGE_SRC.lock() {
-        *slot = Some(src);
+async fn open_image_preview_window(
+    app: AppHandle,
+    src: String,
+    images: Option<Vec<String>>,
+    index: Option<usize>,
+) -> Result<(), String> {
+    let list = match images {
+        Some(items) if !items.is_empty() => items,
+        _ => vec![src],
+    };
+    let safe_index = index.unwrap_or(0).min(list.len().saturating_sub(1));
+    if let Ok(mut slot) = PREVIEW_IMAGE_STATE.lock() {
+        *slot = Some(PreviewImagePayload {
+            images: list,
+            index: safe_index,
+        });
     }
     if let Some(win) = app.get_webview_window(IMAGE_PREVIEW_LABEL) {
         let _ = win.emit("preview-image-changed", ());
@@ -862,15 +983,49 @@ async fn open_image_preview_window(app: AppHandle, src: String) -> Result<(), St
         .maximizable(false)
         .minimizable(false)
         .always_on_top(true)
-        .visible(true)
+        .visible(false)
         .build()
         .map_err(|e| e.to_string())?;
     Ok(())
 }
 
+/// 按原图比例自适应调整独立预览窗尺寸并居中显示（上限为屏幕可用区域的 86%，杜绝裁剪与过小）
 #[tauri::command]
-fn get_preview_image() -> Option<String> {
-    PREVIEW_IMAGE_SRC.lock().ok().and_then(|slot| slot.clone())
+fn fit_image_preview_window(app: AppHandle, img_width: f64, img_height: f64) -> Result<(), String> {
+    let Some(window) = app.get_webview_window(IMAGE_PREVIEW_LABEL) else {
+        return Ok(());
+    };
+    let (m_left, m_top, m_right, m_bottom) =
+        find_window_monitor(&app, &window).unwrap_or((0.0, 0.0, 1280.0, 800.0));
+    let avail_w = (m_right - m_left).max(600.0);
+    let avail_h = (m_bottom - m_top).max(500.0);
+
+    let max_w = (avail_w * 0.86).max(520.0);
+    let max_h = (avail_h * 0.86).max(440.0);
+    let chrome_w = 24.0;
+    let chrome_h = 68.0;
+    let vp_max_w = (max_w - chrome_w).max(320.0);
+    let vp_max_h = (max_h - chrome_h).max(260.0);
+
+    let safe_w = if img_width.is_finite() { img_width.max(1.0) } else { 780.0 };
+    let safe_h = if img_height.is_finite() { img_height.max(1.0) } else { 580.0 };
+    let fit_scale = (vp_max_w / safe_w).min(vp_max_h / safe_h).min(1.0);
+
+    let win_w = (safe_w * fit_scale + chrome_w).clamp(520.0, max_w).ceil();
+    let win_h = (safe_h * fit_scale + chrome_h).clamp(400.0, max_h).ceil();
+    let next_x = (m_left + (avail_w - win_w) / 2.0).round();
+    let next_y = (m_top + (avail_h - win_h) / 2.0).round();
+
+    let _ = window.set_size(tauri::LogicalSize::new(win_w, win_h));
+    let _ = window.set_position(tauri::LogicalPosition::new(next_x, next_y));
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+#[tauri::command]
+fn get_preview_image() -> Option<PreviewImagePayload> {
+    PREVIEW_IMAGE_STATE.lock().ok().and_then(|slot| slot.clone())
 }
 
 /// 获取指定窗口所在显示器的逻辑边界（left, top, right, bottom）
@@ -1020,11 +1175,13 @@ fn main() {
             read_receipt_image,
             cleanup_unused_images,
             open_image_preview_window,
+            fit_image_preview_window,
             get_preview_image,
             get_main_window_side_preference,
             resize_main_window_smart,
             open_receipt_window,
             close_orphan_receipt_windows,
+            sync_stack_windows,
             get_autostart_enabled,
             set_autostart_enabled,
             pause_global_shortcuts,

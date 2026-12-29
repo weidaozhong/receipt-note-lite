@@ -130,7 +130,7 @@ export function PrinterStage({
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
   const [clearedDraft, setClearedDraft] = useState<{ title: string; blocks: ReceiptBlock[] } | null>(null);
-  const [previewLightboxSrc, setPreviewLightboxSrc] = useState<string | null>(null);
+  const [previewLightbox, setPreviewLightbox] = useState<{ src: string; images: string[]; index: number } | null>(null);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<RichReceiptEditorHandle | null>(null);
@@ -408,7 +408,7 @@ export function PrinterStage({
         return;
       }
 
-      if (activeReceipts.length > 0 && matchesShortcut(event, settings.shortcuts.toggleStack)) {
+      if ((settings.stackedMode || activeReceipts.length >= 2) && matchesShortcut(event, settings.shortcuts.toggleStack)) {
         event.preventDefault();
         playPaperShuffleSound(sound, !settings.stackedMode);
         onToggleStack();
@@ -569,7 +569,7 @@ export function PrinterStage({
           onRetract={handleRetract}
           onToggleSettings={toggleSettings}
           onToggleStack={() => {
-            if (activeReceipts.length === 0) return;
+            if (!settings.stackedMode && activeReceipts.length < 2) return;
             playPaperShuffleSound(sound, !settings.stackedMode);
             onToggleStack();
           }}
@@ -739,10 +739,11 @@ export function PrinterStage({
               <div ref={paperRef} className="paper-output__paper">
                 <ReceiptPaper
                   receipt={liveJobReceipt}
-                  onImageClick={(src) => {
+                  onImageClick={(src, imageIndex) => {
                     playClickSound(sound);
-                    if (isDesktopWindow) void openImagePreviewWindow(src);
-                    else setPreviewLightboxSrc(src);
+                    const allImgs = blocksToImages(receiptToBlocks(liveJobReceipt));
+                    if (isDesktopWindow) void openImagePreviewWindow(src, allImgs, imageIndex);
+                    else setPreviewLightbox({ src, images: allImgs, index: imageIndex });
                   }}
                 />
               </div>
@@ -751,13 +752,19 @@ export function PrinterStage({
         </section>
       )}
 
-      {previewLightboxSrc && (
+      {previewLightbox && (
         <ImageLightbox
-          src={previewLightboxSrc}
+          src={previewLightbox.src}
+          images={previewLightbox.images}
+          initialIndex={previewLightbox.index}
           saveLabel={t.exportPng}
           savedLabel={t.exportedPng}
+          copyLabel={t.copyImage}
+          copiedLabel={t.copiedImage}
+          prevLabel={t.prevImage}
+          nextLabel={t.nextImage}
           closeLabel={t.close}
-          onClose={() => setPreviewLightboxSrc(null)}
+          onClose={() => setPreviewLightbox(null)}
         />
       )}
 

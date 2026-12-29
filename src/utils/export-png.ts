@@ -190,14 +190,14 @@ function drawAccent(ctx: CanvasRenderingContext2D, receipt: ReceiptItem, px: num
 type ExportItem =
   | { type: 'blank' }
   | { type: 'text'; kind: Extract<ReceiptBlock, { type: 'text' }>['kind']; checked: boolean; prefix: string; gutterW: number; wrapped: string[] }
-  | { type: 'image'; img: HTMLImageElement; height: number };
+  | { type: 'image'; img: HTMLImageElement; width: number; height: number };
 
 /**
  * 零依赖按块顺序将热敏小票（含混排格式与任意位置插图）导出为 2× 高清 PNG 并弹出系统「另存为」窗口
  */
 export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean> {
   const paper = PAPER_THEMES[receipt.paperColor] ?? PAPER_THEMES.thermal;
-  const paperWidth = RECEIPT_WIDTH_PX[receipt.width] ?? 256;
+  const paperWidth = receipt.customWidth ?? RECEIPT_WIDTH_PX[receipt.width] ?? 256;
   const fontSize = TEXT_SIZE_PX[receipt.textSize] ?? 15.5;
   const lineHeight = Math.round(fontSize * 1.56);
   const bodyFont = `${fontSize}px ${FONT_FAMILY_CSS[receipt.fontFamily] ?? FONT_FAMILY_CSS.mono}`;
@@ -243,9 +243,17 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
     if (block.type === 'image') {
       const img = imageMap.get(block.id);
       if (!img) continue;
-      const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
-      const height = Math.min(220, Math.max(72, Math.round(innerW * ratio)));
-      exportItems.push({ type: 'image', img, height });
+      const natW = Math.max(1, img.naturalWidth);
+      const natH = Math.max(1, img.naturalHeight);
+      // 按原比例紧凑缩放（竖图限制合适展示高度、外框紧贴图片，无两侧灰边）
+      let drawW = Math.min(innerW, natW);
+      let drawH = Math.round(drawW * (natH / natW));
+      const maxImgH = 240;
+      if (drawH > maxImgH) {
+        drawH = maxImgH;
+        drawW = Math.max(48, Math.round(drawH * (natW / natH)));
+      }
+      exportItems.push({ type: 'image', img, width: drawW, height: drawH });
       continue;
     }
     if (!block.text.trim()) {
@@ -362,18 +370,14 @@ export async function exportReceiptAsPng(receipt: ReceiptItem): Promise<boolean>
 
     if (item.type === 'image') {
       cursorY += 5;
+      const imgX = px + padX + Math.round((innerW - item.width) / 2);
       ctx.save();
-      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, item.height, 6);
+      drawRoundedRectPath(ctx, imgX, cursorY, item.width, item.height, 6);
       ctx.clip();
-      ctx.fillStyle = 'rgba(0, 0, 0, 0.03)';
-      ctx.fillRect(px + padX, cursorY, innerW, item.height);
-      const scale = Math.min(innerW / Math.max(1, item.img.naturalWidth), item.height / Math.max(1, item.img.naturalHeight));
-      const dw = item.img.naturalWidth * scale;
-      const dh = item.img.naturalHeight * scale;
-      ctx.drawImage(item.img, px + padX + (innerW - dw) / 2, cursorY + (item.height - dh) / 2, dw, dh);
+      ctx.drawImage(item.img, imgX, cursorY, item.width, item.height);
       ctx.restore();
       ctx.save();
-      drawRoundedRectPath(ctx, px + padX, cursorY, innerW, item.height, 6);
+      drawRoundedRectPath(ctx, imgX, cursorY, item.width, item.height, 6);
       ctx.strokeStyle = paper.divider;
       ctx.lineWidth = 1;
       ctx.stroke();

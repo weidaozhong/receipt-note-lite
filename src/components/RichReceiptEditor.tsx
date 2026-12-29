@@ -123,6 +123,7 @@ function AutoGrowLine({
       rows={1}
       value={value}
       placeholder={placeholder}
+      aria-label={placeholder ?? '便签正文'}
       spellCheck={false}
       data-no-drag=""
       onFocus={onFocus}

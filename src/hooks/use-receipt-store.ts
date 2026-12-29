@@ -29,7 +29,9 @@ export interface ReceiptStoreActions {
   clearArchived: () => Promise<void>;
   bringToFront: (id: string) => Promise<void>;
   updateSettings: (patch: Partial<AppSettings>) => Promise<void>;
-  toggleStack: (anchor: StackAnchor) => Promise<void>;
+  toggleStack: (anchor: StackAnchor, focusId?: string) => Promise<void>;
+  moveStack: (x: number, y: number) => Promise<void>;
+  detachFromStack: (id: string) => Promise<void>;
 }
 
 function patchReceipt(prev: PersistedState, id: string, patch: Partial<ReceiptItem>): PersistedState {
@@ -92,10 +94,15 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
     () => ({
       addReceipt: (receipt) =>
         commit((prev) => {
-          const activeOrders = prev.receipts
-            .filter((item) => !item.archived && typeof item.activeOrder === 'number')
+          const activeList = prev.receipts.filter((item) => !item.archived);
+          const activeOrders = activeList
+            .filter((item) => typeof item.activeOrder === 'number')
             .map((item) => item.activeOrder!);
           const nextActiveOrder = activeOrders.length > 0 ? Math.min(...activeOrders) - 1 : undefined;
+          const stackedList = activeList.filter((item) => !item.detachedFromStack);
+          // 若当前处于堆叠态且已有纸叠，新撕出的小票直接落到整摞最顶层，原撕出坐标记为展开回位坐标
+          const joinStack = prev.settings.stackedMode && stackedList.length > 0;
+          const stackOrigin = joinStack ? stackedList[0] : null;
           return {
             ...prev,
             nextSerial: prev.nextSerial + 1,
@@ -103,6 +110,11 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
               ...prev.receipts,
               {
                 ...receipt,
+                x: stackOrigin ? stackOrigin.x : receipt.x,
+                y: stackOrigin ? stackOrigin.y : receipt.y,
+                homeX: joinStack ? receipt.x : receipt.homeX,
+                homeY: joinStack ? receipt.y : receipt.homeY,
+                detachedFromStack: undefined,
                 serialNumber: prev.nextSerial,
                 zIndex: getTopZIndex(prev.receipts) + 1,
                 activeOrder: nextActiveOrder,
@@ -150,22 +162,49 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
               nextArchiveOrder = Math.min(...peerOrders) - 1;
             }
           }
-          return patchReceipt(prev, id, {
+          const patched = patchReceipt(prev, id, {
             archived: true,
             pinned: false,
+            homeX: undefined,
+            homeY: undefined,
+            homeTilt: undefined,
+            detachedFromStack: undefined,
             archivePinned: keepArchivePin,
             archivePinnedAt: keepArchivePin ? target.archivePinnedAt ?? Date.now() : undefined,
             archiveOrder: nextArchiveOrder,
           });
+          const remainingInStack = patched.receipts.filter((item) => !item.archived && !item.detachedFromStack);
+          if (patched.settings.stackedMode && remainingInStack.length < 2) {
+            return {
+              ...patched,
+              receipts: patched.receipts.map((item) =>
+                !item.archived
+                  ? { ...item, homeX: undefined, homeY: undefined, homeTilt: undefined, detachedFromStack: undefined }
+                  : item,
+              ),
+              settings: { ...patched.settings, stackedMode: false },
+            };
+          }
+          return patched;
         }),
 
       restoreReceipt: (id) =>
-        commit((prev) =>
-          patchReceipt(prev, id, {
+        commit((prev) => {
+          const target = prev.receipts.find((item) => item.id === id);
+          if (!target) return prev;
+          const stackedList = prev.receipts.filter((item) => !item.archived && !item.detachedFromStack);
+          const joinStack = prev.settings.stackedMode && stackedList.length > 0;
+          const stackOrigin = joinStack ? stackedList[0] : null;
+          return patchReceipt(prev, id, {
             archived: false,
+            x: stackOrigin ? stackOrigin.x : target.x,
+            y: stackOrigin ? stackOrigin.y : target.y,
+            homeX: joinStack ? target.x : undefined,
+            homeY: joinStack ? target.y : undefined,
+            detachedFromStack: undefined,
             zIndex: getTopZIndex(prev.receipts) + 1,
-          }),
-        ),
+          });
+        }),
 
       toggleArchivePin: async (id) => {
         let outcome: 'pinned' | 'unpinned' | 'limit' = 'unpinned';
@@ -225,20 +264,45 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
       restoreDeletedReceipt: (receipt) =>
         commit((prev) => {
           if (prev.receipts.some((item) => item.id === receipt.id)) return prev;
+          const stackedList = prev.receipts.filter((item) => !item.archived && !item.detachedFromStack);
+          const joinStack = prev.settings.stackedMode && stackedList.length > 0;
+          const stackOrigin = joinStack ? stackedList[0] : null;
           return {
             ...prev,
             nextSerial: Math.max(prev.nextSerial, receipt.serialNumber + 1),
-            receipts: [...prev.receipts, { ...receipt, archived: false, zIndex: getTopZIndex(prev.receipts) + 1 }],
+            receipts: [
+              ...prev.receipts,
+              {
+                ...receipt,
+                archived: false,
+                x: stackOrigin ? stackOrigin.x : receipt.x,
+                y: stackOrigin ? stackOrigin.y : receipt.y,
+                homeX: joinStack ? receipt.x : receipt.homeX,
+                homeY: joinStack ? receipt.y : receipt.homeY,
+                detachedFromStack: undefined,
+                zIndex: getTopZIndex(prev.receipts) + 1,
+              },
+            ],
           };
         }),
 
       deleteReceipt: (id) =>
         commit((prev) => {
-          const receipts = prev.receipts.filter((item) => item.id !== id);
+          let receipts = prev.receipts.filter((item) => item.id !== id);
           void cleanupUnusedReceiptImages(receipts);
+          const remainingInStack = receipts.filter((item) => !item.archived && !item.detachedFromStack);
+          const shouldExitStack = prev.settings.stackedMode && remainingInStack.length < 2;
+          if (shouldExitStack) {
+            receipts = receipts.map((item) =>
+              !item.archived
+                ? { ...item, homeX: undefined, homeY: undefined, homeTilt: undefined, detachedFromStack: undefined }
+                : item,
+            );
+          }
           return {
             ...prev,
             receipts,
+            settings: shouldExitStack ? { ...prev.settings, stackedMode: false } : prev.settings,
             // 桌面与归档中的小票全部删空后，流水号计数器自动归零（下一张回到 NO.0001）
             nextSerial: receipts.length === 0 ? 1 : prev.nextSerial,
           };
@@ -266,13 +330,20 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
 
       updateSettings: (patch) => commit((prev) => ({ ...prev, settings: { ...prev.settings, ...patch } })),
 
-      toggleStack: (anchor) =>
+      toggleStack: (anchor, focusId) =>
         commit((prev) => {
+          const activeList = prev.receipts.filter((item) => !item.archived);
           const stacking = !prev.settings.stackedMode;
-          const activeOrder = prev.receipts
-            .filter((item) => !item.archived)
-            .sort((a, b) => a.zIndex - b.zIndex)
+
+          if (stacking && activeList.length < 2) {
+            return { ...prev, settings: { ...prev.settings, stackedMode: false } };
+          }
+
+          // 堆叠时让置顶便签排在最上层，其次按原层级从底到顶排列
+          const activeOrder = [...activeList]
+            .sort((a, b) => Number(Boolean(a.pinned)) - Number(Boolean(b.pinned)) || a.zIndex - b.zIndex)
             .map((item) => item.id);
+          const baseZ = getTopZIndex(prev.receipts) + 1;
 
           const receipts = prev.receipts.map((item) => {
             const order = activeOrder.indexOf(item.id);
@@ -280,26 +351,110 @@ export function useReceiptStore(): { state: PersistedState | null; actions: Rece
             if (stacking) {
               return {
                 ...item,
-                homeX: item.x,
-                homeY: item.y,
+                homeX: item.homeX ?? item.x,
+                homeY: item.homeY ?? item.y,
                 homeTilt: item.tilt,
-                x: anchor.x + order * 6,
-                y: anchor.y + order * 8,
+                detachedFromStack: undefined,
+                x: Math.round(anchor.x),
+                y: Math.round(anchor.y),
                 tilt: 0,
+                zIndex: baseZ + order,
               };
             }
+            const nextZ = focusId && item.id === focusId ? baseZ + activeOrder.length + 1 : item.zIndex;
+            // 单张抽出的便签展开时停在用户摆好的当前位置；仍在摞里的便签恢复各自原位
+            const restoreX = item.detachedFromStack ? item.x : (item.homeX ?? item.x);
+            const restoreY = item.detachedFromStack ? item.y : (item.homeY ?? item.y);
             return {
               ...item,
-              x: item.homeX ?? item.x,
-              y: item.homeY ?? item.y,
+              x: restoreX,
+              y: restoreY,
               tilt: 0,
+              zIndex: nextZ,
               homeX: undefined,
               homeY: undefined,
               homeTilt: undefined,
+              detachedFromStack: undefined,
             };
           });
 
           return { ...prev, receipts, settings: { ...prev.settings, stackedMode: stacking } };
+        }),
+
+      moveStack: (x, y) =>
+        commit((prev) => {
+          const rx = Math.round(x);
+          const ry = Math.round(y);
+          return {
+            ...prev,
+            receipts: prev.receipts.map((item) =>
+              !item.archived && !item.detachedFromStack ? { ...item, x: rx, y: ry } : item,
+            ),
+          };
+        }),
+
+      detachFromStack: (id) =>
+        commit((prev) => {
+          const target = prev.receipts.find((item) => item.id === id && !item.archived);
+          if (!target || !prev.settings.stackedMode) return prev;
+          const remainingInStack = prev.receipts.filter(
+            (item) => !item.archived && !item.detachedFromStack && item.id !== id,
+          );
+          const detachedCount = prev.receipts.filter((item) => !item.archived && item.detachedFromStack).length;
+          const cardW = target.customWidth ?? (target.width === 'narrow' ? 224 : target.width === 'wide' ? 292 : 256);
+          const availW =
+            typeof window !== 'undefined'
+              ? isTauriRuntime()
+                ? window.screen?.availWidth || 1280
+                : window.innerWidth || 1280
+              : 1280;
+          const preferRightX = target.x + cardW + 34 + detachedCount * 22;
+          const nextX =
+            preferRightX + cardW <= availW - 24
+              ? Math.round(preferRightX)
+              : Math.max(20, Math.round(target.x - cardW - 28 - detachedCount * 22));
+          const nextY = Math.round(target.y + detachedCount * 16);
+          const topZ = getTopZIndex(prev.receipts) + 1;
+
+          // 抽出后摞内仅剩 1 张时自动结束堆叠，两张便签都自然独立留在桌面
+          if (remainingInStack.length < 2) {
+            return {
+              ...prev,
+              receipts: prev.receipts.map((item) => {
+                if (item.archived) return item;
+                if (item.id === id) {
+                  return {
+                    ...item,
+                    x: nextX,
+                    y: nextY,
+                    zIndex: topZ,
+                    homeX: undefined,
+                    homeY: undefined,
+                    homeTilt: undefined,
+                    detachedFromStack: undefined,
+                  };
+                }
+                return {
+                  ...item,
+                  homeX: undefined,
+                  homeY: undefined,
+                  homeTilt: undefined,
+                  detachedFromStack: undefined,
+                };
+              }),
+              settings: { ...prev.settings, stackedMode: false },
+            };
+          }
+
+          return patchReceipt(prev, id, {
+            detachedFromStack: true,
+            x: nextX,
+            y: nextY,
+            zIndex: topZ,
+            homeX: undefined,
+            homeY: undefined,
+            homeTilt: undefined,
+          });
         }),
     }),
     [commit],
