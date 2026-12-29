@@ -15,6 +15,7 @@ import {
   ArchiveRestore,
   CornerUpLeft,
   GripVertical,
+  HelpCircle,
   Image as ImageIcon,
   ImagePlus,
   Layers,
@@ -67,6 +68,7 @@ interface PrinterProps {
   activeReceipts: ReceiptItem[];
   archivedReceipts: ReceiptItem[];
   settingsOpen: boolean;
+  tipsOpen: boolean;
   hasUpdate: boolean;
   showWindowControls: boolean;
   editorRef: RefObject<RichReceiptEditorHandle | null>;
@@ -83,6 +85,7 @@ interface PrinterProps {
   onTear: () => void;
   onRetract: () => void;
   onToggleSettings: () => void;
+  onToggleTips: () => void;
   onToggleStack: () => void;
   onToggleSound: () => void;
   onTogglePin: () => void;
@@ -135,6 +138,7 @@ export function Printer(props: PrinterProps) {
     activeReceipts,
     archivedReceipts,
     settingsOpen,
+    tipsOpen,
     editorRef,
     onExpandedChange,
   } = props;
@@ -730,6 +734,16 @@ export function Printer(props: PrinterProps) {
                   {phase === 'ready' && sideFeedActive ? t.sideFeedReady : statusSummary}
                 </span>
               )}
+              <button
+                type="button"
+                className={`tips-trigger-btn ${tipsOpen ? 'is-active' : ''}`}
+                onClick={props.onToggleTips}
+                title={t.tipsButton}
+                aria-label={t.tipsButton}
+                aria-pressed={tipsOpen}
+              >
+                <HelpCircle size={13.5} strokeWidth={2} />
+              </button>
             </div>
 
             <div className="printer__deck-actions">

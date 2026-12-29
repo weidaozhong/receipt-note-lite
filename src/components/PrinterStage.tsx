@@ -44,6 +44,7 @@ import { Printer, type PrinterTab, type PrintPhase } from './Printer';
 import { ReceiptPaper } from './ReceiptPaper';
 import { type RichReceiptEditorHandle } from './RichReceiptEditor';
 import { SettingsPanel } from './SettingsPanel';
+import { TipsPanel } from './TipsPanel';
 
 interface PrinterStageProps {
   state: PersistedState;
@@ -129,13 +130,18 @@ export function PrinterStage({
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settingsMounted, setSettingsMounted] = useState(false);
   const [settingsVisible, setSettingsVisible] = useState(false);
+  const [tipsOpen, setTipsOpen] = useState(false);
+  const [tipsMounted, setTipsMounted] = useState(false);
+  const [tipsVisible, setTipsVisible] = useState(false);
   const [clearedDraft, setClearedDraft] = useState<{ title: string; blocks: ReceiptBlock[] } | null>(null);
   const [previewLightbox, setPreviewLightbox] = useState<{ src: string; images: string[]; index: number } | null>(null);
   const [shortcutError, setShortcutError] = useState<string | null>(null);
   const paperRef = useRef<HTMLDivElement | null>(null);
   const editorRef = useRef<RichReceiptEditorHandle | null>(null);
   const lastSettingsTriggerRef = useRef<HTMLElement | null>(null);
+  const lastTipsTriggerRef = useRef<HTMLElement | null>(null);
   const panelUnmountTimerRef = useRef<number>(0);
+  const tipsUnmountTimerRef = useRef<number>(0);
   const clearUndoTimerRef = useRef<number>(0);
   const jobRef = useRef<PrintJob | null>(null);
   jobRef.current = job;
@@ -169,6 +175,7 @@ export function PrinterStage({
   useEffect(
     () => () => {
       window.clearTimeout(panelUnmountTimerRef.current);
+      window.clearTimeout(tipsUnmountTimerRef.current);
       window.clearTimeout(clearUndoTimerRef.current);
     },
     [],
@@ -189,6 +196,21 @@ export function PrinterStage({
     return undefined;
   }, [settingsOpen]);
 
+  // 可中断小 Tips 抽屉开关状态机
+  useEffect(() => {
+    window.clearTimeout(tipsUnmountTimerRef.current);
+    if (tipsOpen) {
+      setTipsMounted(true);
+      const timer = window.setTimeout(() => setTipsVisible(true), 16);
+      return () => window.clearTimeout(timer);
+    }
+    setTipsVisible(false);
+    tipsUnmountTimerRef.current = window.setTimeout(() => {
+      setTipsMounted(false);
+    }, 1600);
+    return undefined;
+  }, [tipsOpen]);
+
   const activeReceipts = useMemo(() => state.receipts.filter((item) => !item.archived), [state.receipts]);
   const archivedReceipts = useMemo(() => state.receipts.filter((item) => item.archived), [state.receipts]);
 
@@ -204,6 +226,7 @@ export function PrinterStage({
     void subscribePrinterSummoned(() => {
       setActiveTab('new');
       setSettingsOpen(false);
+      setTipsOpen(false);
       focusEditor();
     }).then((fn) => {
       if (disposed) fn();
@@ -224,6 +247,7 @@ export function PrinterStage({
       setTitle(draft.title);
       setBlocks(nextBlocks);
       setSettingsOpen(false);
+      setTipsOpen(false);
       focusEditor();
     }).then((fn) => {
       if (disposed) fn();
@@ -309,6 +333,11 @@ export function PrinterStage({
     const sideFeed = lineCount >= 5 || derivedContent.length >= 100 || derivedImages.length > 0 || printerExpanded;
     if (sideFeed) {
       setSettingsOpen(false);
+      setSettingsMounted(false);
+      setSettingsVisible(false);
+      setTipsOpen(false);
+      setTipsMounted(false);
+      setTipsVisible(false);
       await onBeforeSideOpen?.();
     }
 
@@ -372,6 +401,19 @@ export function PrinterStage({
     [sound],
   );
 
+  const closeTips = useCallback(
+    (restoreFocus = false) => {
+      playPanelSound(sound, false);
+      setTipsOpen(false);
+      if (restoreFocus) {
+        requestAnimationFrame(() => {
+          lastTipsTriggerRef.current?.focus();
+        });
+      }
+    },
+    [sound],
+  );
+
   const toggleSettings = useCallback(() => {
     if (settingsOpen) {
       playPanelSound(sound, false);
@@ -381,11 +423,32 @@ export function PrinterStage({
     if (document.activeElement instanceof HTMLElement) {
       lastSettingsTriggerRef.current = document.activeElement;
     }
+    setTipsOpen(false);
+    setTipsMounted(false);
+    setTipsVisible(false);
     playPanelSound(sound, true);
     void Promise.resolve(onBeforeSideOpen?.()).finally(() => {
       setSettingsOpen(true);
     });
   }, [onBeforeSideOpen, settingsOpen, sound]);
+
+  const toggleTips = useCallback(() => {
+    if (tipsOpen) {
+      playPanelSound(sound, false);
+      setTipsOpen(false);
+      return;
+    }
+    if (document.activeElement instanceof HTMLElement) {
+      lastTipsTriggerRef.current = document.activeElement;
+    }
+    setSettingsOpen(false);
+    setSettingsMounted(false);
+    setSettingsVisible(false);
+    playPanelSound(sound, true);
+    void Promise.resolve(onBeforeSideOpen?.()).finally(() => {
+      setTipsOpen(true);
+    });
+  }, [onBeforeSideOpen, sound, tipsOpen]);
 
   useEffect(() => {
     const handleKey = (event: KeyboardEvent) => {
@@ -393,7 +456,10 @@ export function PrinterStage({
       if (target?.closest('[data-shortcut-recorder]')) return;
 
       if (event.key === 'Escape') {
-        if (settingsOpen) {
+        if (tipsOpen) {
+          event.preventDefault();
+          closeTips(true);
+        } else if (settingsOpen) {
           event.preventDefault();
           closeSettings(true);
         } else {
@@ -435,6 +501,8 @@ export function PrinterStage({
     settings.shortcuts.toggleStack,
     settings.stackedMode,
     settingsOpen,
+    tipsOpen,
+    closeTips,
     sound,
     tearCurrent,
   ]);
@@ -523,6 +591,7 @@ export function PrinterStage({
           activeReceipts={activeReceipts}
           archivedReceipts={archivedReceipts}
           settingsOpen={settingsOpen}
+          tipsOpen={tipsOpen}
           hasUpdate={updater.hasUpdate}
           showWindowControls={isDesktopWindow}
           editorRef={editorRef}
@@ -568,6 +637,7 @@ export function PrinterStage({
           onTear={() => void tearCurrent()}
           onRetract={handleRetract}
           onToggleSettings={toggleSettings}
+          onToggleTips={toggleTips}
           onToggleStack={() => {
             if (!settings.stackedMode && activeReceipts.length < 2) return;
             playPaperShuffleSound(sound, !settings.stackedMode);
@@ -766,6 +836,29 @@ export function PrinterStage({
           closeLabel={t.close}
           onClose={() => setPreviewLightbox(null)}
         />
+      )}
+
+      {tipsMounted && !settingsMounted && (
+        <aside
+          className={`side-panel side-panel--tips side-panel--${settings.printerColor} ${tipsVisible ? 'is-open' : 'is-closing'}`}
+          style={panelStyle}
+          aria-label={t.tipsTitle}
+          aria-hidden={!tipsOpen}
+          onTransitionEnd={(event) => {
+            if (event.target === event.currentTarget && event.propertyName === 'opacity' && !tipsOpen) {
+              window.clearTimeout(tipsUnmountTimerRef.current);
+              setTipsMounted(false);
+            }
+          }}
+        >
+          <header className="side-panel__head">
+            <h2>{t.tipsTitle}</h2>
+            <button type="button" className="icon-btn" onClick={() => closeTips(true)} aria-label={t.close} title={t.close}>
+              <X size={14} strokeWidth={2.2} />
+            </button>
+          </header>
+          <TipsPanel t={t} settings={settings} />
+        </aside>
       )}
 
       {settingsMounted && (

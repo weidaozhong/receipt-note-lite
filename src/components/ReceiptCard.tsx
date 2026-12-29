@@ -320,7 +320,9 @@ export function ReceiptCard({
   const handleCopy = async (mode: 'smart' | 'all' = 'smart', explicitSelection?: string) => {
     setContextMenu(null);
     const selected = mode === 'smart' ? explicitSelection ?? getCardSelectedText() : '';
-    const text = selected || blocksToPlainText(receipt.title, receiptToBlocks(receipt));
+    const bodyOnly = blocksToPlainText('', receiptToBlocks(receipt));
+    // 默认仅复制正文内容（不附带标题），仅在无正文时退回复制标题
+    const text = selected || bodyOnly || receipt.title.trim();
     if (!text) return;
     try {
       await navigator.clipboard.writeText(text);

@@ -55,6 +55,24 @@ export interface I18nStrings {
   stackDragHint: string;
   archiveButton: string;
   settingsButton: string;
+  tipsButton: string;
+  tipsTitle: string;
+  tipsSections: {
+    edit: string;
+    image: string;
+    note: string;
+    stack: string;
+  };
+  tipsItems: {
+    markdownPrefix: string;
+    multiSelect: string;
+    pasteOrDropImg: string;
+    imageQuickActions: string;
+    noteResize: string;
+    noteCopyAndGlass: string;
+    stackControls: string;
+    globalKeys: string;
+  };
   pinPrinter: string;
   soundOn: string;
   soundOff: string;
@@ -211,6 +229,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     stackDragHint: '按住便签拖动整摞 · 滚轮或点击翻看 · 轻点展开',
     archiveButton: '归档箱',
     settingsButton: '自定义',
+    tipsButton: '使用小贴士',
+    tipsTitle: '实用小 Tips',
+    tipsSections: {
+      edit: '编辑与多选',
+      image: '图片快捷操作',
+      note: '桌面便签手感',
+      stack: '纸叠与全局呼出',
+    },
+    tipsItems: {
+      markdownPrefix: '行首输 [] / - / 1. 自动转列表，Ctrl+1~5 随时切换格式',
+      multiSelect: '鼠标直接跨行拖选、Shift+点击 或连按两次 Ctrl+A 选中多行，支持 Ctrl+C/X、删除与批量换格式',
+      pasteOrDropImg: '聚焦桌面便签直接 Ctrl+V 贴截图，或拖入本地图片即无损追加',
+      imageQuickActions: '悬停便签图片右上角 1 步复制原图；点击弹高清原图，支持滚轮缩放、双击 1:1 与 ←/→ 切图',
+      noteResize: '拖拉便签右缘 / 底边 / 右下角自由微调大小，调大后顶栏出现 ↺ 一键复原（双击边缘也可复原）',
+      noteCopyAndGlass: '直接划选任意文字复制；未选时点复制钮仅复制正文（不含标题）；右键可切半透明',
+      stackControls: '堆叠为单窗口纸叠后按住整摞拖动不散开，纸面滚轮或 ←/→ 翻看，点「抽出」单张留桌，轻点空白处展开',
+      globalKeys: '全局呼出打印机 / 隐藏全部小票，均可在自定义 → 系统里自由改键',
+    },
     pinPrinter: '置顶机身',
     soundOn: '音效开',
     soundOff: '静音',
@@ -240,7 +276,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明显示',
     translucentOff: '恢复不透明',
     loadToPrinter: '载入重打',
-    copyNote: '复制全文',
+    copyNote: '复制正文',
     copySelection: '复制选中内容',
     copiedNote: '已复制',
     exportPng: '导出图片',
@@ -407,6 +443,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     stackDragHint: '按住便籤拖曳整疊 · 滾輪或點擊翻看 · 輕點展開',
     archiveButton: '封存箱',
     settingsButton: '自訂',
+    tipsButton: '使用小貼士',
+    tipsTitle: '實用小 Tips',
+    tipsSections: {
+      edit: '編輯與多選',
+      image: '圖片快捷操作',
+      note: '桌面便籤手感',
+      stack: '紙疊與全域呼出',
+    },
+    tipsItems: {
+      markdownPrefix: '行首輸 [] / - / 1. 自動轉清單，Ctrl+1~5 隨時切換格式',
+      multiSelect: '滑鼠直接跨行拖選、Shift+點擊 或連按兩次 Ctrl+A 選取多行，支援 Ctrl+C/X、刪除與批次換格式',
+      pasteOrDropImg: '聚焦桌面便籤直接 Ctrl+V 貼截圖，或拖入本機圖片即無損追加',
+      imageQuickActions: '懸停便籤圖片右上角 1 步複製原圖；點擊彈高畫質原圖，支援滾輪縮放、雙擊 1:1 與 ←/→ 切圖',
+      noteResize: '拖拉便籤右緣 / 底邊 / 右下角微調大小，調過後頂列出現 ↺ 一鍵復原（雙擊邊緣亦可復原）',
+      noteCopyAndGlass: '直接劃選任意文字複製；未選時點複製鈕僅複製正文（不含標題）；右鍵可切半透明',
+      stackControls: '堆疊為單視窗紙疊後按住整疊拖曳不散開，紙面滾輪或 ←/→ 翻看，點「抽出」單張留桌，輕點空白處展開',
+      globalKeys: '全域呼出印表機 / 隱藏全部小票，皆可在自訂 → 系統中自由改鍵',
+    },
     pinPrinter: '釘選機身',
     soundOn: '音效開',
     soundOff: '靜音',
@@ -436,7 +490,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明顯示',
     translucentOff: '恢復不透明',
     loadToPrinter: '載入重印',
-    copyNote: '複製全文',
+    copyNote: '複製正文',
     copySelection: '複製選取內容',
     copiedNote: '已複製',
     exportPng: '匯出圖片',
@@ -603,6 +657,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     stackDragHint: 'Drag note to move stack · Scroll or click to flip · Tap to spread',
     archiveButton: 'Archive',
     settingsButton: 'Style',
+    tipsButton: 'Quick tips',
+    tipsTitle: 'Quick Tips',
+    tipsSections: {
+      edit: 'Editing & Multi-select',
+      image: 'Image Shortcuts',
+      note: 'Floating Notes',
+      stack: 'Paper Stack & Global Keys',
+    },
+    tipsItems: {
+      markdownPrefix: 'Type [] / - / 1. at line start for lists, or press Ctrl+1~5 anytime',
+      multiSelect: 'Drag across lines, Shift+Click, or press Ctrl+A twice to select blocks for Ctrl+C/X, Delete, or format',
+      pasteOrDropImg: 'Focus any desktop note and press Ctrl+V or drop image files to append lossless originals',
+      imageQuickActions: 'Hover note images to copy original in 1 click; click for zoomable full-res viewer with ←/→ gallery',
+      noteResize: 'Drag right/bottom edge or corner to resize; click ↺ on hover bar or double-click edge to auto-fit',
+      noteCopyAndGlass: 'Highlight any text to copy selection; click copy without selection for body only (no title); right-click for translucent',
+      stackControls: 'Drag stacked paper as one piece, scroll or use ←/→ to flip, Pop out a single card, or tap blank area to spread',
+      globalKeys: 'Global show/hide shortcuts can be customized anytime under Style → System',
+    },
     pinPrinter: 'Pin Printer',
     soundOn: 'Sound On',
     soundOff: 'Muted',
@@ -632,7 +704,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: 'Translucent',
     translucentOff: 'Opaque',
     loadToPrinter: 'Load to printer',
-    copyNote: 'Copy all text',
+    copyNote: 'Copy body',
     copySelection: 'Copy selection',
     copiedNote: 'Copied',
     exportPng: 'Export PNG',
@@ -799,6 +871,24 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     stackDragHint: 'ドラッグで束ごと移動 · スクロールでめくる · クリックで広げる',
     archiveButton: 'アーカイブ',
     settingsButton: 'カスタマイズ',
+    tipsButton: '使い方のコツ',
+    tipsTitle: '便利 Tips',
+    tipsSections: {
+      edit: '編集・複数行選択',
+      image: '画像の時短操作',
+      note: 'デスクトップ付箋',
+      stack: '紙束とグローバルキー',
+    },
+    tipsItems: {
+      markdownPrefix: '行頭に [] / - / 1. でリスト変換、Ctrl+1~5 でも切替可能',
+      multiSelect: 'マウスで行をまたいでドラッグ、Shift+クリック、Ctrl+A×2 で複数行を選択（Ctrl+C/X・削除・書式変更）',
+      pasteOrDropImg: '付箋を選択して Ctrl+V でスクショ貼付、または画像ファイルをドロップで無劣化追加',
+      imageQuickActions: '付箋内の画像にホバーして原画像を即コピー；クリックで拡大・1:1・←/→切替対応ビューア',
+      noteResize: '右端・下端・右下角をドラッグしてリサイズ；変更後は上部バーの ↺ または端のダブルクリックで復元',
+      noteCopyAndGlass: '文字をドラッグ選択して部分コピー；未選択時は本文のみコピー（タイトル除外）；右クリックで半透明',
+      stackControls: 'まとめた紙束はそのまま束ごと移動、スクロールや ←/→ でめくり、「出す」で1枚取り出し・クリックで展開',
+      globalKeys: '本体呼出や付箋一括非表示のショートカットはカスタマイズ → システムで変更可能',
+    },
     pinPrinter: '常に手前',
     soundOn: '効果音オン',
     soundOff: 'ミュート',
@@ -828,7 +918,7 @@ export const I18N: Record<LanguageId, I18nStrings> = {
     translucentOn: '半透明表示',
     translucentOff: '不透明に戻す',
     loadToPrinter: '本体へ読込',
-    copyNote: '全文をコピー',
+    copyNote: '本文をコピー',
     copySelection: '選択範囲をコピー',
     copiedNote: 'コピー済み',
     exportPng: 'PNG保存',

@@ -160,14 +160,114 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
   ) {
     const [activeBlockId, setActiveBlockId] = useState<string | null>(() => blocks.find((b) => b.type === 'text')?.id ?? null);
     const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
+    const [dragSelecting, setDragSelecting] = useState(false);
     const [userPickedLine, setUserPickedLine] = useState(!wholeNoteByDefault);
     const selectionAnchorIdRef = useRef<string | null>(null);
     const inputMapRef = useRef<Map<string, HTMLTextAreaElement>>(new Map());
+    const blockRowMapRef = useRef<Map<string, HTMLDivElement>>(new Map());
+    const mouseDragSelectRef = useRef<{ anchorIndex: number; anchorId: string; active: boolean } | null>(null);
+    const suppressNextClickRef = useRef(false);
     const lastCursorRef = useRef<{ blockId: string | null; offset: number | null }>({ blockId: null, offset: null });
     const pendingFocusRef = useRef<{ blockId: string; offset: number } | null>(null);
 
     const safeBlocks = useMemo(() => (blocks.length > 0 ? blocks : [createTextBlock()]), [blocks]);
+    const safeBlocksRef = useRef(safeBlocks);
+    safeBlocksRef.current = safeBlocks;
     const numberedLabels = useMemo(() => computeNumberedLabels(safeBlocks), [safeBlocks]);
+
+    // 鼠标按住跨行拖选多块：仅在指针越出起手行时切入多块联动选区，单行内原生划选字词不受影响
+    useEffect(() => {
+      const handleWindowMouseMove = (event: MouseEvent) => {
+        const drag = mouseDragSelectRef.current;
+        if (!drag) return;
+        if ((event.buttons & 1) === 0) {
+          mouseDragSelectRef.current = null;
+          return;
+        }
+        const list = safeBlocksRef.current;
+        if (list.length < 2) return;
+
+        let hoverIdx = -1;
+        let firstTop = Infinity;
+        let lastBottom = -Infinity;
+        let nearestIdx = drag.anchorIndex;
+        let nearestDist = Infinity;
+
+        for (let i = 0; i < list.length; i += 1) {
+          const rowEl = blockRowMapRef.current.get(list[i].id);
+          if (!rowEl) continue;
+          const rect = rowEl.getBoundingClientRect();
+          if (rect.top < firstTop) firstTop = rect.top;
+          if (rect.bottom > lastBottom) lastBottom = rect.bottom;
+          if (event.clientY >= rect.top && event.clientY <= rect.bottom) {
+            hoverIdx = i;
+            break;
+          }
+          const mid = (rect.top + rect.bottom) / 2;
+          const dist = Math.abs(event.clientY - mid);
+          if (dist < nearestDist) {
+            nearestDist = dist;
+            nearestIdx = i;
+          }
+        }
+
+        if (hoverIdx === -1) {
+          if (event.clientY < firstTop) hoverIdx = 0;
+          else if (event.clientY > lastBottom) hoverIdx = list.length - 1;
+          else hoverIdx = nearestIdx;
+        }
+
+        if (!drag.active && hoverIdx === drag.anchorIndex) return;
+
+        if (!drag.active) {
+          drag.active = true;
+          selectionAnchorIdRef.current = drag.anchorId;
+          setUserPickedLine(true);
+          setDragSelecting(true);
+        }
+
+        // 每帧持续清空起手输入框的原生半截蓝选区，避免拖拽过程出现蓝字闪烁
+        const anchorInput = inputMapRef.current.get(drag.anchorId);
+        if (anchorInput) {
+          const caret = anchorInput.selectionStart ?? 0;
+          anchorInput.setSelectionRange(caret, caret);
+        }
+        window.getSelection()?.removeAllRanges();
+
+        const lo = Math.min(drag.anchorIndex, hoverIdx);
+        const hi = Math.max(drag.anchorIndex, hoverIdx);
+        const nextSel = new Set<string>();
+        for (let i = lo; i <= hi; i += 1) {
+          nextSel.add(list[i].id);
+        }
+        setSelectedIds(nextSel);
+      };
+
+      const handleWindowMouseUp = () => {
+        const drag = mouseDragSelectRef.current;
+        mouseDragSelectRef.current = null;
+        if (!drag?.active) return;
+        setDragSelecting(false);
+        suppressNextClickRef.current = true;
+        // 保持焦点留在起手行输入框上，松手即可直接 Ctrl+C / Ctrl+X / Delete / 切换格式
+        const anchorInput = inputMapRef.current.get(drag.anchorId);
+        if (anchorInput) {
+          anchorInput.focus();
+          const caret = anchorInput.selectionStart ?? 0;
+          anchorInput.setSelectionRange(caret, caret);
+        }
+        window.setTimeout(() => {
+          suppressNextClickRef.current = false;
+        }, 0);
+      };
+
+      window.addEventListener('mousemove', handleWindowMouseMove);
+      window.addEventListener('mouseup', handleWindowMouseUp);
+      return () => {
+        window.removeEventListener('mousemove', handleWindowMouseMove);
+        window.removeEventListener('mouseup', handleWindowMouseUp);
+      };
+    }, []);
 
     // 块结构变化后自动聚焦目标行与光标位置
     useEffect(() => {
@@ -359,8 +459,25 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
         }
       }
 
-      // 粘贴多行文本时自动拆分为独立结构化块，并识别 1. / • / [ ] 前缀为真实块格式
+      // 粘贴文本：若当前处于多块选中态，直接用粘贴内容整体替换全部选中块；否则多行拆分并识别列表前缀
       const pastedText = event.clipboardData?.getData('text/plain') ?? '';
+      if (selectedIds.size > 1 && pastedText.length > 0) {
+        event.preventDefault();
+        const normalized = pastedText.replace(/\r\n/g, '\n');
+        const incoming = textToBlocks(normalized, 'plain');
+        const firstSelectedIdx = safeBlocks.findIndex((b) => selectedIds.has(b.id));
+        const kept = safeBlocks.filter((b) => !selectedIds.has(b.id));
+        const insertAt = Math.max(0, Math.min(kept.length, firstSelectedIdx));
+        kept.splice(insertAt, 0, ...incoming);
+        const lastNew = incoming[incoming.length - 1];
+        setSelectedIds(new Set());
+        if (lastNew && lastNew.type === 'text') {
+          pendingFocusRef.current = { blockId: lastNew.id, offset: lastNew.text.length };
+          setActiveBlockId(lastNew.id);
+        }
+        onChange(kept.length > 0 ? kept : [createTextBlock()]);
+        return;
+      }
       if (!pastedText.includes('\n')) return;
       event.preventDefault();
       const el = event.currentTarget;
@@ -469,6 +586,24 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
         return;
       }
 
+      // 多块选中状态下按 Ctrl+X 剪切全部选中块（复制文本并删除选中块）
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'x' && selectedIds.size > 1) {
+        event.preventDefault();
+        const picked = safeBlocks.filter((b) => selectedIds.has(b.id));
+        const plain = blocksToPlainText('', picked);
+        if (plain) void navigator.clipboard?.writeText(plain).catch(() => undefined);
+        const remaining = safeBlocks.filter((b) => !selectedIds.has(b.id));
+        const nextBlocks = remaining.length > 0 ? remaining : [createTextBlock()];
+        const focusTarget = nextBlocks.find((b) => b.type === 'text') ?? nextBlocks[0];
+        setSelectedIds(new Set());
+        if (focusTarget) {
+          pendingFocusRef.current = { blockId: focusTarget.id, offset: 0 };
+          setActiveBlockId(focusTarget.id);
+        }
+        onChange(nextBlocks);
+        return;
+      }
+
       // 多块选中状态下按 Backspace / Delete 一次性删除全部选中块
       if ((event.key === 'Backspace' || event.key === 'Delete') && selectedIds.size > 1) {
         event.preventDefault();
@@ -570,6 +705,10 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
     };
 
     const handleBlockClick = (blockIndex: number, blockId: string, event: React.MouseEvent<HTMLTextAreaElement>) => {
+      if (suppressNextClickRef.current) {
+        suppressNextClickRef.current = false;
+        return;
+      }
       setUserPickedLine(true);
       if (event.shiftKey && activeBlockId && activeBlockId !== blockId) {
         const anchorIdx = safeBlocks.findIndex((b) => b.id === activeBlockId);
@@ -595,8 +734,12 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
 
     return (
       <div
-        className={`rich-editor ${compact ? 'rich-editor--compact' : ''}`}
+        className={`rich-editor ${compact ? 'rich-editor--compact' : ''} ${dragSelecting ? 'is-drag-selecting' : ''}`}
         onClick={(event) => {
+          if (suppressNextClickRef.current) {
+            suppressNextClickRef.current = false;
+            return;
+          }
           if (event.target === event.currentTarget) {
             // 点空白区域时聚焦到最后一行文字
             const textBlocks = safeBlocks.filter((b) => b.type === 'text');
@@ -607,8 +750,17 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
       >
         {safeBlocks.map((block, index) => {
           if (block.type === 'image') {
+            const isImgSelected = selectedIds.has(block.id);
             return (
-              <div key={block.id} className="rich-block rich-block--image" data-no-drag="">
+              <div
+                key={block.id}
+                ref={(el) => {
+                  if (el) blockRowMapRef.current.set(block.id, el);
+                  else blockRowMapRef.current.delete(block.id);
+                }}
+                className={`rich-block rich-block--image ${isImgSelected ? 'is-selected' : ''}`}
+                data-no-drag=""
+              >
                 <div className="rich-image-card">
                   <ReceiptImage src={block.src} className="rich-image-card__img" />
                   <div className="rich-image-card__tools">
@@ -656,7 +808,16 @@ export const RichReceiptEditor = forwardRef<RichReceiptEditorHandle, RichReceipt
           return (
             <div
               key={block.id}
+              ref={(el) => {
+                if (el) blockRowMapRef.current.set(block.id, el);
+                else blockRowMapRef.current.delete(block.id);
+              }}
               className={`rich-block rich-block--text rich-block--${block.kind} ${isSelected ? 'is-selected' : ''} ${isActive && safeBlocks.length > 1 ? 'is-active' : ''}`}
+              onMouseDown={(event) => {
+                if (event.button !== 0 || event.shiftKey) return;
+                if ((event.target as HTMLElement).closest('button')) return;
+                mouseDragSelectRef.current = { anchorIndex: index, anchorId: block.id, active: false };
+              }}
             >
               {block.kind === 'checklist' && (
                 <button
