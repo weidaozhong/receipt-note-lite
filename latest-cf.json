@@ -1,0 +1,15 @@
+{
+  "version": "1.7.1",
+  "notes": "Receipt Note Lite v1.7.1",
+  "pub_date": "2026-12-29T13:10:35Z",
+  "platforms": {
+    "windows-x86_64": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSWDZadERrVHpTbHIySW9tOGdBRjV3aDVrWDRZbm5rK1Y2OCtVanJNenNwMlRPYnBiYUNOUHcrVXRvMTdIOFloTm9nK0duZGt6M1UzRE5NRWxUMjQ0U2NVVk1KRWdtbGdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTQ5ODIyCWZpbGU6UmVjZWlwdCBOb3RlIExpdGVfMS43LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNy4xCjEyVnV3am5lM3NUNVp1NzJGdm5vZjhwTzU1aS8zNU1XcnErYTQzSGkrQmc2TzJkL2IyMHlZQ0krTGlyMTh4V0MyYjQyWTFuV0pHS3NYS3BtcFd3cURBPT0K",
+      "url": "https://github.com/weidaozhong/receipt-note-lite/releases/download/v1.7.1/Receipt.Note.Lite_1.7.1_x64-setup.exe"
+    },
+    "windows-x86_64-nsis": {
+      "signature": "dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKUlVSWDZadERrVHpTbHIySW9tOGdBRjV3aDVrWDRZbm5rK1Y2OCtVanJNenNwMlRPYnBiYUNOUHcrVXRvMTdIOFloTm9nK0duZGt6M1UzRE5NRWxUMjQ0U2NVVk1KRWdtbGdBPQp0cnVzdGVkIGNvbW1lbnQ6IHRpbWVzdGFtcDoxNzk4NTQ5ODIyCWZpbGU6UmVjZWlwdCBOb3RlIExpdGVfMS43LjFfeDY0LXNldHVwLmV4ZQl2ZXJzaW9uOjEuNy4xCjEyVnV3am5lM3NUNVp1NzJGdm5vZjhwTzU1aS8zNU1XcnErYTQzSGkrQmc2TzJkL2IyMHlZQ0krTGlyMTh4V0MyYjQyWTFuV0pHS3NYS3BtcFd3cURBPT0K",
+      "url": "https://github.com/weidaozhong/receipt-note-lite/releases/download/v1.7.1/Receipt.Note.Lite_1.7.1_x64-setup.exe"
+    }
+  }
+}
